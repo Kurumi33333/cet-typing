@@ -1,51 +1,38 @@
 # CET Typing
 
-面向大学英语四、六级的中译英打字练习工具。按单词、语块、句子逐步练习；无需账号或后端，学习记录保存在当前浏览器。
+大学英语四、六级中译英逐词练习工具。提供单词、语块、句子训练和错题复习，无需账号或后端。
 
-**[在线体验](https://cet.theoryu.me/)** · [词库来源](docs/LEXICON.md) · [开发路线](docs/ROADMAP.md)
+[在线体验](https://cet.theoryu.me/) · [参考词库说明](docs/LEXICON.md) · [开发路线](docs/ROADMAP.md)
 
 ## 界面预览
 
-![四级中译英句子练习：题目、逐词输入槽与当前单元进度](video/public/textures/live/practice-long-full.png)
+![四级句子练习：中文提示、英文词槽和单元进度](video/public/textures/live/practice-long-full.png)
 
-*四级练习界面。可点击任意词槽修改，用空格或方向键切换。*
+*练习页：可点击词槽修改，也可用空格或方向键切换。*
 
-<details>
-<summary>查看参考词库界面</summary>
+![参考词库：检索英文词条](video/public/textures/live/lexicon-full-4x.png)
 
-![四级参考词库：以 edu 为关键词检索英文词条](video/public/textures/live/lexicon-full-4x.png)
+*参考词库：按英文词头或中文释义检索，独立于练习内容。*
 
-</details>
+## 功能
 
-## 主要功能
-
-- **渐进课程**：四级 8 个单元，六级 4 个单元，共 120 个练习步骤。
-- **逐词输入与反馈**：支持物理键盘和网页英文键盘。全部词槽匹配后自动进入下一题；部分练习接受经校对的多种译法。
-- **错题复习**：通过 FSRS 安排复习间隔，显示到期和未来的题数。
-- **参考词库与发音**：按英文词头或中文释义检索，使用浏览器提供的英语语音朗读。
-- **本地记录**：保存学习进度和错题，支持 JSON 导入与导出，无云端同步。
+- 四级 8 个单元、六级 4 个单元，共 120 个练习步骤。物理键盘与网页键盘都可输入；部分练习接受经校对的不同译法。
+- 记录错题并用 FSRS 安排复习，显示到期和未来的题数。朗读依赖浏览器和设备可用的英语语音。
+- 学习进度和复习记录存于当前浏览器的 IndexedDB，既不上传账号，也不做跨设备同步。更换设备或清理站点数据前，可导出 JSON，在目标浏览器导入。
 
 ## 快速开始
 
-需要 Node.js 20.19+ 或 22.12+。项目包含 npm 锁文件，不需要 API Key。
+需要 Node.js 20.19.x 或 22.12+ 和 npm。项目不依赖 API Key。
 
 ```bash
 npm ci
 npm run dev
 ```
 
-运行后打开 Vite 输出的本地地址。`npm run build` 会依次运行单元测试、词库校验、TypeScript 类型检查和生产构建；需要单独检查时，运行 `npm test`、`npm run validate:vocab` 或 `npm run typecheck`。
+打开 Vite 输出的本地地址。运行 `npm run build` 会先执行 Vitest、词库校验及 TypeScript 检查，再打包至 `dist/`；可用 `npm run preview` 本地检查该产物。可单独运行 `npm test`、`npm run validate:vocab`、`npm run typecheck`。
 
-## 技术栈与结构
+## 实现与内容来源
 
-React、TypeScript 和 Vite 构建前端；Dexie / IndexedDB 保存学习记录，ts-fsrs 负责复习调度，Web Speech API 提供朗读。
+React、TypeScript、Vite；[词槽与答案判定](src/features/practice) · [FSRS 调度](src/features/review) · [Dexie 本地存储与备份](src/lib/storage)。词库以静态 JSON 按需加载，不在练习首屏打包。
 
-| 路径 | 用途 |
-| --- | --- |
-| [`src/features/course`](src/features/course) / [`practice`](src/features/practice) | 课程数据和练习逻辑 |
-| [`src/features/review`](src/features/review) / [`vocabulary`](src/features/vocabulary) | 复习调度和词库检索 |
-| [`docs`](docs) | 开发路线、内容来源与校验 |
-
-## 内容来源与授权
-
-练习由原创题目和注明出处的精选例句组成，不是官方真题，也不覆盖完整考试词纲。参考词库来自 [KyleBing/english-vocabulary](https://github.com/KyleBing/english-vocabulary)，使用 [BSD 3-Clause 许可](public/lexicon/LICENSE.txt)。首页媒体的独立署名见 [素材说明](assets/README.md)。
+练习使用原创内容与已注明来源的例句，不是官方真题。参考词库来自 [KyleBing/english-vocabulary](https://github.com/KyleBing/english-vocabulary)，采用 [BSD 3-Clause 许可](public/lexicon/LICENSE.txt)，不等同于完整考试词纲。[媒体素材署名](assets/README.md)

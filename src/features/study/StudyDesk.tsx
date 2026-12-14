@@ -1,16 +1,34 @@
 import "./desk.css";
-import { useRef, useState } from "react";
-import { db } from "../../lib/storage/db";
+import { useEffect, useRef, useState } from "react";
+import { recordCoursePasses } from "../../lib/storage/db";
 import { PracticeScreen } from "../practice/PracticeScreen";
-import { advanceRound, canRecordRound, courseSteps, localStudyDay, roundTotals, writeRound, type Draft, type StudyRound } from "./round";
+import { advanceRound, canRecordRound, localStudyDay, readDesk, roundTotals, writeRound, type Draft, type StudyRound } from "./round";
 
 export function StudyDesk({ initial, temporary = false, onBack }: { initial: StudyRound; temporary?: boolean; onBack: () => void }) {
   const [round, setRound] = useState(initial);
   const latest = useRef(round);
   const [notice, setNotice] = useState("");
+  const [externalRevision, bumpExternalRevision] = useState(0);
   const label = round.level === "CET4" ? "四级" : "六级";
   const hasMore = round.cursor < round.entries.length;
   const completed = roundTotals(round);
+
+  useEffect(() => {
+    if (temporary) return;
+    function syncProgress(event: StorageEvent) {
+      if (event.key !== "cet-typing:study-desk" && event.key !== null) return;
+      const actual = readDesk().round;
+      if (actual?.id !== initial.id) {
+        onBack();
+      } else if (actual.cursor > latest.current.cursor) {
+        latest.current = actual;
+        setRound(actual);
+        bumpExternalRevision((revision) => revision + 1);
+      }
+    }
+    window.addEventListener("storage", syncProgress);
+    return () => window.removeEventListener("storage", syncProgress);
+  }, [initial.id, temporary, onBack]);
 
   function persistDraft(index: number, draft: Draft) {
     if (latest.current.cursor !== index) return;
@@ -25,29 +43,23 @@ export function StudyDesk({ initial, temporary = false, onBack }: { initial: Stu
     // Save immediately; rendering changes only after the existing success
     // animation. Returning to the homepage or refreshing cannot undo a pass.
     latest.current = next;
-    const entry = prev.entries[index];
-    const steps = courseSteps(prev.level);
-    const at = steps.findIndex(({ exercise }) => exercise.id === entry.id);
-    const terminal = entry.kind === "course" && at === steps.length - 1 ? entry.id : undefined;
-    const status = temporary ? "unavailable" : writeRound(next, false, terminal, index);
+    const status = temporary ? "unavailable" : writeRound(next, false, undefined, index);
     if (status === "stale") {
-      setNotice("本轮已在别处更新或清空，这里的作答不会覆盖新进度。");
+      const actual = readDesk().round;
+      // Reload the authoritative copy (including any newer draft), or go home
+      // after a different tab reset/replaced this round.
+      if (actual?.id === prev.id) {
+        latest.current = actual;
+        setRound(actual);
+        bumpExternalRevision((revision) => revision + 1);
+      } else onBack();
       return;
     }
     if (status === "unavailable") setNotice("浏览器未保存这轮学习记录。");
-    if (entry.kind === "course" && at >= 0) {
-      const position = steps[at + 1] ?? steps[at];
-      // Manual course routes can advance while this round is paused.
-      // Compare and write inside the same IndexedDB transaction.
-      void db.transaction("rw", db.progress, async () => {
-        const saved = await db.progress.get(prev.level);
-        const savedAt = steps.findIndex(({ exercise }) => exercise.id === saved?.exerciseId);
-        if (savedAt > at) return;
-        await db.progress.put({
-          level: prev.level, lessonId: position.lessonId, exerciseId: position.exercise.id, updatedAt: Date.now(),
-        });
-      }).catch(() => setNotice("课程进度未能写入本机。"));
-    }
+    const passed = next.entries.slice(0, next.cursor).filter(({ kind }) => kind === "course").map(({ id }) => id);
+    void recordCoursePasses(prev.level, passed, readDesk().finishedCourses[prev.level],
+      () => status !== "saved" || canRecordRound(next.id, next.cursor))
+      .catch(() => setNotice("课程进度未能写入本机。"));
   }
 
   if (!hasMore) {
@@ -65,7 +77,7 @@ export function StudyDesk({ initial, temporary = false, onBack }: { initial: Stu
     </section>;
   }
 
-  return <PracticeScreen level={round.level} onBack={onBack} desk={{
+  return <PracticeScreen key={externalRevision} level={round.level} onBack={onBack} desk={{
     round, onDraft: persistDraft, canRecord: (index) => temporary || canRecordRound(round.id, index), onSolved: solved, onAdvance: () => setRound(latest.current),
   }} />;
 }

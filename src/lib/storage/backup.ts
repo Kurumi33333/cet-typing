@@ -1,4 +1,5 @@
 import { db, type MistakeRecord, type StudyProgress, type ReviewSchedule } from "./db";
+import { completedCourseIds } from "../../features/course/completion";
 import type { Card } from "ts-fsrs";
 import type { CetLevel } from "../../features/course/types";
 
@@ -61,8 +62,13 @@ export function parseStudyBackup(input: unknown): StudyBackup {
     const p = item as Record<string, unknown>;
     if (!validLevel(p.level) || !validId(p.lessonId) || !validId(p.exerciseId) || !validTime(p.updatedAt))
       throw Error("课程进度数据损坏");
+    if (p.completedIds !== undefined && (
+      !Array.isArray(p.completedIds) || p.completedIds.length > 5000 || !p.completedIds.every(validId)
+      || new Set(p.completedIds).size !== p.completedIds.length
+    )) throw Error("已完成题目记录损坏");
     return { level: p.level, lessonId: p.lessonId as string,
-      exerciseId: p.exerciseId as string, updatedAt: p.updatedAt as number };
+      exerciseId: p.exerciseId as string, updatedAt: p.updatedAt as number,
+      ...(p.completedIds === undefined ? {} : { completedIds: p.completedIds as string[] }) };
   });
   const mistakes = file.mistakes.map((item): MistakeRecord => {
     if (typeof item !== "object" || item === null) throw Error("错题数据损坏");
@@ -96,12 +102,16 @@ export async function createStudyBackup(): Promise<StudyBackup> {
 }
 
 /** Merge by latest update: importing old backups cannot silently erase newer progress. */
-export async function importStudyBackup(backup: StudyBackup): Promise<void> {
+export async function importStudyBackup(backup: StudyBackup, finishedCourses?: Partial<Record<CetLevel, string>>): Promise<void> {
   const parsed = parseStudyBackup(backup);
   await db.transaction("rw", db.progress, db.mistakes, db.reviews, async () => {
     for (const item of parsed.progress) {
       const current = await db.progress.get(item.level);
-      if (!current || item.updatedAt > current.updatedAt) await db.progress.put(item);
+      const latest = !current || item.updatedAt > current.updatedAt ? item : current;
+      const completedIds = current || item.completedIds !== undefined
+        ? [...new Set([...completedCourseIds(item.level, current, finishedCourses?.[item.level]), ...completedCourseIds(item.level, item)])]
+        : undefined;
+      await db.progress.put({ ...latest, ...(completedIds === undefined ? {} : { completedIds }) });
     }
     for (const item of parsed.mistakes) {
       const current = await db.mistakes.get(item.id);

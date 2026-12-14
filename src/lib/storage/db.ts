@@ -1,9 +1,12 @@
 import { Dexie, type EntityTable } from "dexie";
 import type { CetLevel } from "../../features/course/types";
+import { completedCourseIds, progressAfterCoursePasses } from "../../features/course/completion";
 import type { Card } from "ts-fsrs";
 import { initialReviewCard } from "../../features/review/scheduler";
 
 export interface StudyProgress {
+  /** Absent only on pre-group records; present (even empty) means exact passes. */
+  completedIds?: string[];
   level: CetLevel;
   lessonId: string;
   exerciseId: string;
@@ -53,8 +56,29 @@ export async function saveProgress(
   level: CetLevel,
   lessonId: string,
   exerciseId: string,
+  legacyTerminal?: string,
 ): Promise<void> {
-  await db.progress.put({ level, lessonId, exerciseId, updatedAt: Date.now() });
+  await db.transaction("rw", db.progress, async () => {
+    const existing = await db.progress.get(level);
+    await db.progress.put({
+      level, lessonId, exerciseId, updatedAt: Date.now(),
+      completedIds: completedCourseIds(level, existing, legacyTerminal),
+    });
+  });
+}
+
+export async function recordCoursePasses(
+  level: CetLevel, ids: readonly string[], legacyTerminal?: string, stillCurrent = () => true,
+): Promise<void> {
+  if (!ids.length) return;
+  await db.transaction("rw", db.progress, async () => {
+    const current = await db.progress.get(level);
+    if (!stillCurrent()) return;
+    const next = progressAfterCoursePasses(level, ids, current, Date.now(), legacyTerminal);
+    if (next && next.completedIds?.some((id) => !current?.completedIds?.includes(id))) {
+      await db.progress.put(next);
+    }
+  });
 }
 
 export async function recordMistake(

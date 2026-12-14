@@ -2,10 +2,11 @@ import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type Ke
 import { gsap } from "gsap";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import ClickSpark from "../../components/reactbits/ClickSpark";
+import { trainingGroups } from "../../data/trainingGroups";
 import { getLessons } from "../../data/curriculum";
 import { isCET4PilotFreeTranslationRisk } from "../../data/cet4-audit";
-import { acceptedAnswerTexts, matchingAcceptedAnswer, selectDisplayAnswer } from "../../data/acceptedAnswers";
-import { loadProgress, saveProgress, recordMistake } from "../../lib/storage/db";
+import { acceptedAnswerTexts, longerAcceptedAnswer, matchingAcceptedAnswer, selectDisplayAnswer } from "../../data/acceptedAnswers";
+import { loadProgress, saveProgress, recordMistake, recordCoursePasses } from "../../lib/storage/db";
 import { gradeReviewAttempt } from "../review/queue";
 import { resolveSavedPosition } from "../course/position";
 import { playFeedback, readSoundPreference, writeSoundPreference } from "./sounds";
@@ -19,12 +20,13 @@ import type { CetLevel, Exercise, Lesson } from "../course/types";
 import { incorrectSlots, matchesSlot, sentenceToSlots } from "./slots";
 import { sentenceEnergyTiming, SUCCESS_HOLD_MS } from "./positiveFeedback";
 import { SiteKeyboard } from "./useSlotKeys";
-import { courseSteps, localStudyDay, type Draft, type StudyRound } from "../study/round";
+import { courseSteps, localStudyDay, readDesk, type Draft, type StudyRound } from "../study/round";
 import { DeskDictionary } from "../study/DeskDictionary";
 import { FinishCelebration } from "./FinishCelebration";
 
 type Phase = "typing" | "review" | "passed";
 const DEFAULT_HINT = "";
+const ANSWER_CHOICE_HINT = "回车确认当前表达，或按空格续写另一种认可译法。";
 const SUCCESS_CONFIRM_MS = SUCCESS_HOLD_MS; // Do not extend the confirmed typing rhythm.
 
 interface PracticeScreenProps {
@@ -59,6 +61,8 @@ export function PracticeScreen({ level, onBack, reviewExercises, requestedLesson
   const courseList = reviewExercises !== undefined ? [reviewLesson] : getLessons(level);
   const deskSteps = desk ? courseSteps(level) : [];
   const deskExercise = deskSteps.find(({ exercise }) => exercise.id === deskEntry?.id);
+  const deskGroup = desk?.round.groupId ? trainingGroups.find(({ id, exerciseIds }) =>
+    id === desk.round.groupId && deskEntry && exerciseIds.includes(deskEntry.id)) : undefined;
   const [lessonIndex, setLessonIndex] = useState(0);
   const [ready, setReady] = useState(deskMode);
   const [storageNotice, setStorageNotice] = useState("");
@@ -123,6 +127,9 @@ export function PracticeScreen({ level, onBack, reviewExercises, requestedLesson
   );
   const acceptedAnswers = acceptedAnswerTexts(exercise);
   const displayAnswer = selectDisplayAnswer(values, acceptedAnswers);
+  const completedForm = phase === "typing" && matchingAcceptedAnswer(values, acceptedAnswers);
+  const offerLongForm = Boolean(completedForm && longerAcceptedAnswer(completedForm, acceptedAnswers)
+    && activeIndex === sentenceToSlots(completedForm).length - 1);
   const slots = sentenceToSlots(displayAnswer);
   const displayValues = slots.map((_, at) => values[at] ?? "");
   // Event handlers read valuesRef so rapid physical key events can adopt
@@ -208,7 +215,7 @@ export function PracticeScreen({ level, onBack, reviewExercises, requestedLesson
 
   useEffect(() => {
     if (!ready || finished || reviewMode || deskMode) return;
-    void saveProgress(level, lesson.id, exercise.id).catch(() => {
+    void saveProgress(level, lesson.id, exercise.id, readDesk().finishedCourses[level]).catch(() => {
       setStorageNotice("当前浏览器无法保存进度，请检查无痕浏览/存储权限。");
     });
   }, [ready, level, lesson.id, exercise.id, finished, reviewMode, deskMode]);
@@ -333,7 +340,7 @@ export function PracticeScreen({ level, onBack, reviewExercises, requestedLesson
     if (index + 1 >= exercises.length) {
       if (!reviewMode && lessonIndex + 1 < courseList.length) {
         const following = courseList[lessonIndex + 1];
-        void saveProgress(level, following.id, following.exercises[0].id).catch(() => {});
+        void saveProgress(level, following.id, following.exercises[0].id, readDesk().finishedCourses[level]).catch(() => {});
       }
       setFinished(true);
       return;
@@ -351,6 +358,10 @@ export function PracticeScreen({ level, onBack, reviewExercises, requestedLesson
     setAttempts((previous) => previous + 1);
     gradeFirstAttempt(!assisted.current);
     desk?.onSolved(index);
+    if (!desk && !reviewMode) {
+      void recordCoursePasses(level, [exercise.id], readDesk().finishedCourses[level])
+        .catch(() => setStorageNotice("课程进度未能写入本机。"));
+    }
     ping("success");
     setLastCorrectEnglish(acceptedEnglish);
     setCompleted((previous) => previous + 1);
@@ -440,8 +451,8 @@ export function PracticeScreen({ level, onBack, reviewExercises, requestedLesson
       ping("delete");
     }
     const accepted = matchingAcceptedAnswer(result.values, acceptedAnswers);
-    if (accepted) completeCorrectQuestion(accepted);
-    else if (!result.moved && justCorrect && at < updatedSlots.length - 1) {
+    if (accepted && !longerAcceptedAnswer(accepted, acceptedAnswers)) completeCorrectQuestion(accepted);
+    else if (!accepted && !result.moved && justCorrect && at < updatedSlots.length - 1) {
       // A word that just became right moves on by itself; no Space needed.
       autoAdvanced.current = true;
       activeRef.current = at + 1;
@@ -514,6 +525,16 @@ export function PracticeScreen({ level, onBack, reviewExercises, requestedLesson
       return;
     }
     const count = liveSlots().length;
+    const shorter = matchingAcceptedAnswer(valuesRef.current, acceptedAnswers);
+    const longer = shorter && longerAcceptedAnswer(shorter, acceptedAnswers);
+    if (shorter && longer && activeRef.current === count - 1
+      && count === sentenceToSlots(shorter).length) {
+      valuesRef.current = [...valuesRef.current.slice(0, count), ""];
+      setValues(valuesRef.current);
+      chooseSlot(count, "navigate");
+      setFeedback(DEFAULT_HINT);
+      return;
+    }
     if (count < 2) return;
     // Space only navigates. Alternative translations may contain more/fewer words.
     chooseSlot(nextSlotIndex(activeRef.current, count), "navigate");
@@ -742,7 +763,7 @@ export function PracticeScreen({ level, onBack, reviewExercises, requestedLesson
 
       {desk && <div className="desk-context">
         <div><span className="desk-label">{desk.round.day === localStudyDay() ? "今日学习桌" : "继续上轮"} · {levelName}</span>
-          <strong>{reviewMode ? "复习到期错题" : deskExercise?.lessonTitle}</strong>
+          <strong title={deskExercise?.lessonTitle}>{reviewMode ? "复习到期错题" : deskGroup?.goal ?? deskExercise?.lessonTitle}</strong>
         </div>
         <span className="desk-next">{deskNext}</span>
       </div>}
@@ -912,7 +933,7 @@ export function PracticeScreen({ level, onBack, reviewExercises, requestedLesson
                 animate={{ opacity: 1, scale: 1, y: 0 }}
                 transition={reducedMotion ? { duration: 0 } : { type: "spring", stiffness: 490, damping: 21, mass: 0.42 }}>✓</motion.span>
             ) : <span aria-hidden="true">{phase === "review" ? (targetOnly ? "◇" : "●") : "⌨"}</span>}
-            {" "}{feedback || typingHint}
+            {" "}{feedback || (offerLongForm ? ANSWER_CHOICE_HINT : undefined) || (phase === "typing" ? exercise.hint : undefined) || typingHint}
           </motion.p>
           {hintAt !== null && slots[hintAt] && !revealed && <p className="desk-hint" role="status">
             第 {hintAt + 1} 个词以 <strong lang="en">{slots[hintAt].word.charAt(0)}</strong> 开头

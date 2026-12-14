@@ -30,6 +30,13 @@ describe("safe study backup import", () => {
     expect(parsed.reviews[0].card.due).toBeInstanceOf(Date);
     expect(parsed.reviews[0].card.due.getTime()).toBe(now.getTime());
   });
+  it("round-trips ordered curriculum's exact completed IDs and treats legacy absent state distinctly", () => {
+    const progress = { ...modern.progress[0], completedIds: ["cet4-02-06", "cet4-02-01"] };
+    expect(parseStudyBackup({ ...modern, progress: [progress] }).progress[0]).toEqual(progress);
+    expect(parseStudyBackup(good).progress[0].completedIds).toBeUndefined();
+    expect(parseStudyBackup({ ...modern, progress: [{ ...progress, completedIds: [] }] }).progress[0].completedIds).toEqual([]);
+    expect(() => parseStudyBackup({ ...modern, progress: [{ ...progress, completedIds: ["x", "x"] }] })).toThrow();
+  });
   it("rejects unsupported versions", () => {
     expect(() => parseStudyBackup({...good,version: 3})).toThrow();
   });

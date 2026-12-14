@@ -9,30 +9,53 @@ const saved = (at: number) => ({
 });
 
 describe("study desk round", () => {
-  it("starts from saved course position when nothing is due, and crosses units without resetting", () => {
-    const round = planRound("CET6", [], saved(8), undefined, day);
-    expect(round.entries).toEqual(ids.slice(8, 13).map((id) => ({ id, kind: "course" })));
+  it("starts with the entire intentional group for a new learner", () => {
+    const round = planRound("CET4", [], undefined, undefined, day);
+    expect(round.entries).toEqual(["01", "02", "03", "04", "05"].map((suffix) => ({
+      id: `cet4-01-${suffix}`, kind: "course",
+    })));
   });
 
-  it("takes at most three valid due cards before five course steps from the same level", () => {
-    const round = planRound("CET6", ["missing", ids[9], ids[9], ...ids.slice(0, 4)], saved(8), undefined, day);
+  it("keeps a legacy partial group inside its boundary and does not reuse finished IDs", () => {
+    const position = { level: "CET4" as const, lessonId: "cet4-02", exerciseId: "cet4-02-05", updatedAt: 1 };
+    expect(planRound("CET4", [], position).entries.map(({ id }) => id)).toEqual(["cet4-02-05", "cet4-02-06"]);
+    const after = { ...position, completedIds: [
+      ...courseSteps("CET4").slice(0, 10).map(({ exercise }) => exercise.id),
+      "cet4-02-01", "cet4-02-02", "cet4-02-03", "cet4-02-04", "cet4-02-05", "cet4-02-06",
+    ] };
+    expect(planRound("CET4", [], after).entries.map(({ id }) => id)).toEqual(
+      ["07", "08", "09", "10"].map((suffix) => `cet4-02-${suffix}`),
+    );
+  });
+
+  it("takes at most three valid due cards then one ordered group from the same level", () => {
+    const round = planRound("CET6", ["missing", ids[9], ids[9], ...ids.slice(0, 4)], undefined, undefined, day);
     expect(round.entries.slice(0, 3).map(({ id }) => id)).toEqual([ids[9], ids[0], ids[1]]);
-    expect(round.entries).toHaveLength(8);
+    expect(round.entries.slice(3).map(({ id }) => id)).toEqual(ids.slice(0, 5));
   });
 
   it("advances from review to course once and counts only finished work", () => {
-    const round = planRound("CET6", [ids[6]], saved(6), undefined, day);
+    const round = planRound("CET6", [ids[0]], undefined, undefined, day);
     const next = advanceRound(round, 0);
-    expect(next.entries[next.cursor]).toEqual({ id: ids[6], kind: "course" });
+    expect(next.entries[next.cursor]).toEqual({ id: ids[0], kind: "course" });
     expect(advanceRound(next, 0)).toBe(next);
     expect(roundTotals(next)).toEqual({ reviews: 1, practice: 0 });
   });
 
-  it("keeps the actual number of remaining course steps at the end", () => {
+  it("distinguishes an unanswered terminal, an old marked terminal, and an explicit modern ledger", () => {
     const last = ids.length - 1;
-    expect(planRound("CET6", [], saved(last)).entries).toHaveLength(1);
+    expect(planRound("CET6", [], saved(last)).entries).toEqual([{ id: ids[last], kind: "course" }]);
     expect(planRound("CET6", [ids[0]], saved(last), ids[last]).entries).toEqual([{ id: ids[0], kind: "review" }]);
-    expect(planRound("CET6", [], saved(1), ids[last]).entries).toHaveLength(5);
+    expect(planRound("CET6", [], { ...saved(last), completedIds: [] }, ids[last]).entries).toHaveLength(5);
+    expect(planRound("CET6", [], { ...saved(last), completedIds: ids }, ids[last]).entries).toHaveLength(0);
+  });
+
+  it("keeps old round order and draft verbatim, and honors solved legacy entries before IndexedDB catches up", () => {
+    const round = { ...planRound("CET6", [], undefined, undefined, day), cursor: 2,
+      entries: ["cet6-01-01", "cet6-01-02", "cet6-01-03", "cet6-01-04", "cet6-01-05"].map((id) => ({ id, kind: "course" as const })),
+      draft: { active: 1, values: ["sufficient", "evi"], assisted: true } };
+    expect(parseDesk(JSON.stringify({ version: 1, finishedCourses: {}, round })).round).toEqual(round);
+    expect(planRound("CET6", [], undefined, undefined, day, round).entries.map(({ id }) => id)).toEqual(ids.slice(1, 5));
   });
 
   it("uses the local calendar, validates the version and restores an assisted draft", () => {

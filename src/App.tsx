@@ -2,7 +2,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate, useParams } from "react-router-dom";
 import type { CetLevel, Exercise } from "./features/course/types";
 import { getLessons } from "./data/curriculum";
-import { loadProgress, type StudyProgress } from "./lib/storage/db";
+import { loadProgress, recordCoursePasses, type StudyProgress } from "./lib/storage/db";
 import { loadReviewOverview, loadDueReviewIds, type ReviewOverview } from "./features/review/queue";
 import { clearStudyRecords, createStudyBackup, importStudyBackup, parseStudyBackup } from "./lib/storage/backup";
 import { PracticeScreen } from "./features/practice/PracticeScreen";
@@ -75,7 +75,7 @@ function useRecordTools() {
     try {
       if (file.size > 1024 * 1024) throw Error("备份文件超过 1MB，已拒绝导入");
       const parsed = parseStudyBackup(JSON.parse(await file.text()) as unknown);
-      await importStudyBackup(parsed);
+      await importStudyBackup(parsed, readDesk().finishedCourses);
       setRevision((value) => value + 1);
       setNotice("记录导入完成：同一条记录保留更新时间较新的版本。");
     } catch (error) {
@@ -145,11 +145,20 @@ function LandingRoute() {
         navigate(ROUTES.study);
         return;
       }
+      if (stored.round?.level === level) {
+        await recordCoursePasses(level, stored.round.entries.slice(0, stored.round.cursor)
+          .filter(({ kind }) => kind === "course").map(({ id }) => id), stored.finishedCourses[level]).catch(() => {});
+      }
       const [due, position] = await Promise.all([
         loadDueReviewIds(level).catch(() => [] as string[]),
         loadProgress(level).catch(() => undefined),
       ]);
-      const round = planRound(level, due, position, stored.finishedCourses[level]);
+      const latest = readDesk();
+      if (latest.round && latest.round.cursor < latest.round.entries.length) {
+        navigate(ROUTES.study);
+        return;
+      }
+      const round = planRound(level, due, position, latest.finishedCourses[level], new Date(), latest.round);
       const persisted = writeRound(round, true);
       navigate(ROUTES.study, persisted === "saved" ? undefined : { state: { round } });
     } finally {

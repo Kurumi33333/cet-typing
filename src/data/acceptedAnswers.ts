@@ -179,6 +179,17 @@ export function matchingAcceptedAnswer(
   return null;
 }
 
+/** If a fully typed answer is also the prefix of another allowed answer,
+ * keep that word boundary open: Enter confirms the short form; Space grows
+ * the next slot and lets the learner type the long form. */
+export function longerAcceptedAnswer(accepted: string, answers: readonly string[]): string | undefined {
+  const words = sentenceToSlots(accepted).map(({ word }) => trimToken(word));
+  return answers.find((answer) => {
+    const candidate = sentenceToSlots(answer);
+    return candidate.length > words.length && words.every((word, at) => word === trimToken(candidate[at].word));
+  });
+}
+
 /** Choose a display target using current typed word prefixes (no fuzzy semantic scoring).
  * Ties deliberately keep canonical answer / existing choice stable.
  */
@@ -198,7 +209,11 @@ export function selectDisplayAnswer(
       if (!target.startsWith(typed)) { impossible = true; break; }
       score += target === typed ? 10 : 2;
     }
-    if (impossible) continue;
+    // An explicit extra blank was created when Space requested a longer
+    // alternative. Keep that layout when replacing/editing or resuming a draft.
+    if (impossible || (values.length > slots.length && longerAcceptedAnswer(answer, answers)
+      && slots.every(({ word }, at) => trimToken(word) === trimToken(values[at] ?? ""))
+      && values.slice(slots.length).every((value) => !value.trim()))) continue;
     // Prefer the current variant on ties, and avoid changing the underline
     // count while the prefix is still ambiguous.
     if (answer === previous) score += 0.25;

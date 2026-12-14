@@ -1,11 +1,11 @@
-import { getLessons } from "../../data/curriculum";
-import { resolveSavedPosition } from "../course/position";
+import { GROUP_SIZE, trainingGroups } from "../../data/trainingGroups";
+import { completedCourseIds, orderedCourseSteps } from "../course/completion";
 import type { CetLevel } from "../course/types";
 import type { StudyProgress } from "../../lib/storage/db";
 
 const KEY = "cet-typing:study-desk";
 export const REVIEW_LIMIT = 3;
-export const PRACTICE_LIMIT = 5;
+export const PRACTICE_LIMIT = GROUP_SIZE;
 
 export interface RoundEntry { id: string; kind: "review" | "course" }
 export interface Draft {
@@ -21,6 +21,8 @@ export interface StudyRound {
   startedAt: number;
   level: CetLevel;
   entries: RoundEntry[];
+  /** Optional, so old serialized queues continue unchanged. */
+  groupId?: string;
   cursor: number;
   draft?: Draft;
 }
@@ -35,29 +37,30 @@ export function localStudyDay(now = new Date()): string {
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }
 
-export function courseSteps(level: CetLevel) {
-  return getLessons(level).flatMap((lesson) => lesson.exercises.map((exercise) => ({
-    exercise, lessonId: lesson.id, lessonTitle: lesson.title,
-  })));
-}
+export const courseSteps = orderedCourseSteps;
 
 export function planRound(
   level: CetLevel, due: string[], saved?: StudyProgress, terminal?: string, now = new Date(),
+  priorRound?: StudyRound,
 ): StudyRound {
-  const lessons = getLessons(level);
-  const all = courseSteps(level);
-  const pos = resolveSavedPosition(lessons, saved);
-  const start = all.findIndex(({ exercise }) => exercise.id === lessons[pos.lessonIndex].exercises[pos.exerciseIndex].id);
-  const known = new Set(all.map(({ exercise }) => exercise.id));
+  const known = new Set(courseSteps(level).map(({ exercise }) => exercise.id));
   const reviews = [...new Set(due)].filter((id) => known.has(id)).slice(0, REVIEW_LIMIT);
-  const atEnd = terminal === all.at(-1)?.exercise.id && saved?.exerciseId === terminal;
-  const courses = atEnd ? [] : all.slice(start, start + PRACTICE_LIMIT);
+  const completed = new Set(completedCourseIds(level, saved, terminal));
+  if (priorRound?.level === level) {
+    for (const entry of priorRound.entries.slice(0, priorRound.cursor)) {
+      if (entry.kind === "course") completed.add(entry.id);
+    }
+  }
+  const group = trainingGroups.find(({ level: groupLevel, exerciseIds }) =>
+    groupLevel === level && exerciseIds.some((id) => !completed.has(id)));
+  const courses = group?.exerciseIds.filter((id) => !completed.has(id)) ?? [];
   return {
     id: `${now.getTime()}-${Math.random().toString(36).slice(2, 9)}`,
     day: localStudyDay(now), startedAt: now.getTime(), level, cursor: 0,
+    ...(group ? { groupId: group.id } : {}),
     entries: [
       ...reviews.map((id): RoundEntry => ({ id, kind: "review" })),
-      ...courses.map(({ exercise }): RoundEntry => ({ id: exercise.id, kind: "course" })),
+      ...courses.map((id): RoundEntry => ({ id, kind: "course" })),
     ],
   };
 }

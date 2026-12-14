@@ -2,12 +2,12 @@ import { matchesSlot, type Slot } from "./slots";
 
 const PREF = "cet-typing:word-pronunciation";
 
-/** Sentence pronunciation is manual, word pronunciation is opt-out. */
+/** Sentence pronunciation is manual, word pronunciation is opt-in. */
 export function readPronunciationPreference(): boolean {
   try {
-    return typeof window === "undefined" || window.localStorage.getItem(PREF) !== "off";
+    return typeof window !== "undefined" && window.localStorage.getItem(PREF) === "on";
   } catch {
-    return true;
+    return false;
   }
 }
 

@@ -1012,38 +1012,6 @@ html.lenis.lenis-stopped { overflow: hidden; }
 @keyframes sound-bar { 0%, 100% { height: 30%; } 50% { height: 100%; } }
 @media (prefers-reduced-motion: reduce) { .landing__sound-bars i { animation: none !important; } }
 
-/* ------------------------------------------------------------ sound gate --- */
-html.landing-gated, html.landing-gated body { overflow: hidden; }
-
-.gate {
-  position: fixed;
-  inset: 0;
-  z-index: 100;
-  display: grid;
-  place-items: center;
-  padding: clamp(1.1rem, 3.6vw, 3.5rem);
-  background:
-    radial-gradient(60rem 30rem at 18% 12%, color-mix(in srgb, #9fd8c0 60%, transparent), transparent 70%),
-    radial-gradient(52rem 28rem at 85% 8%, color-mix(in srgb, #a9b8f0 50%, transparent), transparent 70%),
-    #f7f9f6;
-  color: #26342f;
-  font-family: "EB Garamond", "Noto Serif SC", "Songti SC", serif;
-  text-align: center;
-}
-.gate *, .gate *::before, .gate *::after { box-sizing: border-box; }
-.gate__inner { display: grid; justify-items: center; gap: 1.2rem; max-width: 40rem; }
-.gate__bars { display: inline-flex; align-items: center; gap: 5px; height: 2.6rem; }
-.gate__bars i { width: 4px; height: 100%; background: #356b54; border-radius: 2px; }
-.gate__eyebrow { margin: 0; letter-spacing: 0.22em; font-size: 0.95rem; color: #2b5541; }
-.gate__title { margin: 0; font-weight: 500; font-size: clamp(1.9rem, 1rem + 3.6vw, 3.2rem); line-height: 1.15; letter-spacing: -0.03em; text-wrap: balance; }
-.gate__copy { margin: 0; font-size: 1.05rem; line-height: 1.75; color: #55685f; text-wrap: pretty; }
-.gate__actions { display: flex; flex-wrap: wrap; gap: 0.8rem 1rem; justify-content: center; margin-top: 0.6rem; }
-.gate .btn { font: inherit; cursor: pointer; border: 0; }
-.gate .btn--solid { background: #356b54; color: #f7f9f6; }
-.gate .btn--ghost { background: transparent; color: #26342f; box-shadow: inset 0 0 0 1.5px #356b54; }
-.gate .btn--big { font-size: 1.15rem; padding: 0.75em 1.7em 0.82em; border-radius: 999px; }
-.gate :focus-visible { outline: 3px solid #356b54; outline-offset: 4px; }
-
 /* ------------------------------------------------------- overlay scrollbar --- */
 /* The native bar narrows the page, so it is hidden and replaced by a floating one. */
 html.landing-mode { scrollbar-width: none; }
@@ -1078,3 +1046,54 @@ html.landing-mode body::-webkit-scrollbar { display: none; width: 0; height: 0; 
   background: color-mix(in srgb, var(--accent, #356b54) 70%, transparent);
 }
 @media (hover: none) and (pointer: coarse) { .landing__scrollbar { display: none; } }
+
+/* Keep the learning shortcuts in view, separate from the illustrated sample. */
+.hero__tools {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0 1.3rem;
+  color: var(--ink-soft);
+  font-size: var(--type-small);
+}
+.hero__tools .landing-link, .hero__tools select {
+  display: inline-flex;
+  align-items: center;
+  min-height: 42px;
+}
+.hero__tools select {
+  appearance: none;
+  border: none;
+  border-radius: 0;
+  font: inherit;
+  color: var(--ink-soft);
+  cursor: pointer;
+  width: 4.5em;
+  padding: 0 1.2em 0 0;
+  background: transparent url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='m1 1 5 5 5-5' fill='none' stroke='%23356b54' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat right center / 0.75em;
+}
+.hero__tools select:last-child { width: 3.4em; }
+.hero__tools select:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.hero__tools select:hover, .hero__tools .hero__review { color: var(--accent-deep); }
+.hero__tools .hero__review { font-weight: 600; }
+.hero__inner { gap: clamp(0.8rem, 2vh, 1.4rem); }
+.hero__meta { font-style: normal; }
+.landing__nav-action { border-radius: 99px; }
+@media (max-width: 40rem) {
+  .hero { padding-block: 5rem 1.2rem; }
+  .hero__stage { font-size: clamp(2.25rem, 12vw, 4rem); }
+  .hero__support { max-width: 18em; font-size: 1rem; text-wrap: balance; }
+  .hero__tools { gap: 0 1rem; }
+  .hero__tools select { font-size: 1rem; }
+  .hero__actions { gap: .8rem; }
+  .hero__actions .btn--big { padding: .72em 1.15em; font-size: 1rem; }
+  .landing__nav-inner { gap: .5rem; }
+  .landing__sound { padding-inline: .1em; }
+}
+@media (max-height: 660px) {
+  .hero__inner { gap: 0.5rem; }
+  .hero { padding-block: 4.75rem 0.75rem; }
+  .hero__stage { font-size: min(8vw, 3.5rem); flex-wrap: nowrap; }
+  .typer { padding: .6rem 1rem; }
+}

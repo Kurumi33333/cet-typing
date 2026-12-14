@@ -16,7 +16,7 @@ const listeners = new Set<() => void>();
 if (typeof window !== "undefined") {
   const unlock = () => {
     unlocked = true;
-    sharedAudioContext();
+    if (readSoundPreference()) sharedAudioContext();
     window.removeEventListener("pointerdown", unlock, true);
     window.removeEventListener("keydown", unlock, true);
   };

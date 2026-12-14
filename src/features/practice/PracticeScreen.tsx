@@ -22,7 +22,7 @@ import { SiteKeyboard } from "./useSlotKeys";
 import { FinishCelebration } from "./FinishCelebration";
 
 type Phase = "typing" | "review" | "passed";
-const DEFAULT_HINT = "空格 / 方向键切换 · Enter 检查";
+const DEFAULT_HINT = "";
 const SUCCESS_CONFIRM_MS = SUCCESS_HOLD_MS; // Do not extend the confirmed typing rhythm.
 
 interface PracticeScreenProps {
@@ -30,6 +30,7 @@ interface PracticeScreenProps {
   onBack: () => void;
   reviewExercises?: Exercise[];
   startFromBeginning?: boolean;
+  requestedLesson?: string;
 }
 
 /**
@@ -37,7 +38,7 @@ interface PracticeScreenProps {
  * This preserves the focused native element across questions (mobile IME).
  * Slots can always be selected, regardless of the correctness of other words.
  */
-export function PracticeScreen({ level, onBack, reviewExercises, startFromBeginning = false }: PracticeScreenProps) {
+export function PracticeScreen({ level, onBack, reviewExercises, requestedLesson, startFromBeginning = false }: PracticeScreenProps) {
   const reviewMode = reviewExercises !== undefined;
   const reviewLesson: Lesson = {
     id: `review-${level}`, level, title: "错题复习", description: "回顾容易拼错的单词与句子",
@@ -88,6 +89,10 @@ export function PracticeScreen({ level, onBack, reviewExercises, startFromBeginn
   const activeRef = useRef(0);
   // Re-selecting a word in read-only mode should replace it on the next key.
   const replaceSelectedSlotRef = useRef(false);
+  // One optional word separator may follow an automatic jump.
+  const autoAdvanced = useRef(false);
+  const settingsRef = useRef<HTMLDetailsElement>(null);
+  const unitsRef = useRef<HTMLDivElement>(null);
   const completedExerciseRef = useRef<string | null>(null);
   const successTimerRef = useRef<number | null>(null);
 
@@ -156,6 +161,12 @@ export function PracticeScreen({ level, onBack, reviewExercises, startFromBeginn
 
   useEffect(() => {
     let alive = true;
+    const chosen = requestedLesson ? getLessons(level).findIndex(({ id }) => id === requestedLesson) : -1;
+    if (!reviewMode && chosen >= 0) {
+      setLessonIndex(chosen);
+      setReady(true);
+      return () => { alive = false; };
+    }
     if (reviewMode || startFromBeginning) {
       setReady(true);
       return () => { alive = false; };
@@ -172,7 +183,7 @@ export function PracticeScreen({ level, onBack, reviewExercises, startFromBeginn
       setReady(true);
     });
     return () => { alive = false; };
-  }, [level, reviewMode, startFromBeginning]);
+  }, [level, reviewMode, startFromBeginning, requestedLesson]);
 
   useEffect(() => {
     if (!ready || finished || reviewMode) return;
@@ -191,6 +202,26 @@ export function PracticeScreen({ level, onBack, reviewExercises, startFromBeginn
     if (phase === "review") inputRef.current?.select();
   }, [phase, errorPulse]);
 
+  useEffect(() => {
+    const dismiss = (event: PointerEvent) => {
+      if (settingsRef.current && !settingsRef.current.contains(event.target as Node)) settingsRef.current.open = false;
+      if (!unitsRef.current?.contains(event.target as Node)) setShowLessonPicker(false);
+    };
+    const escape = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape" || event.isComposing) return;
+      if (!showLessonPicker && !settingsRef.current?.open) return;
+      setShowLessonPicker(false);
+      if (settingsRef.current) settingsRef.current.open = false;
+      focusInput();
+    };
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [showLessonPicker]);
+
   function focusInput() {
     inputRef.current?.focus({ preventScroll: true });
   }
@@ -198,6 +229,7 @@ export function PracticeScreen({ level, onBack, reviewExercises, startFromBeginn
   function chooseSlot(to: number, type: "navigate" | "select" = "select") {
     if (phase === "passed") return;
     const selected = Math.max(0, Math.min(liveSlots().length - 1, to));
+    autoAdvanced.current = false;
     activeRef.current = selected;
     replaceSelectedSlotRef.current = true;
     setActiveIndex(selected);
@@ -213,6 +245,7 @@ export function PracticeScreen({ level, onBack, reviewExercises, startFromBeginn
       successTimerRef.current = null;
     }
     if (!preserveSpeech) stopPronunciation();
+    autoAdvanced.current = false;
     valuesRef.current = [];
     activeRef.current = 0;
     replaceSelectedSlotRef.current = false;
@@ -289,19 +322,22 @@ export function PracticeScreen({ level, onBack, reviewExercises, startFromBeginn
     }
     ping(targetOnly ? "navigate" : "error");
     setPhase("review");
+    autoAdvanced.current = false;
+    replaceSelectedSlotRef.current = true;
     activeRef.current = errors[0];
     setActiveIndex(errors[0]);
     setErrorPulse((n) => n + 1);
     setFeedback(reviewMode
-      ? `有 ${errors.length} 个词槽与目标不一致。本次按目标拼写回忆评分，修正后继续。`
+      ? `已记录本次复习，直接重输第 ${errors[0] + 1} 个词。`
       : targetOnly
-        ? "尚未匹配到已审校的表达；合理译法不会自动计入错题。可查看其他答案。"
-        : `有 ${errors.length} 个词槽与目标拼写不同，点击对应词槽修改。`);
+        ? "与参考表达不同，不计入错题。可重输或查看答案。"
+        : slots.length === 1 ? "拼写不对，直接重新输入。" : `已选中第 ${errors[0] + 1} 个词，直接重输。`);
   }
 
   function applyText(text: string, previousValue?: string) {
     if (phase === "passed" || completedExerciseRef.current === exercise.id) return;
     const at = activeRef.current;
+    autoAdvanced.current = false;
     const beforeSlots = liveSlots();
     const previous = beforeSlots.map((_, index) => valuesRef.current[index] ?? "");
     const before = previousValue ?? previous[at];
@@ -327,8 +363,9 @@ export function PracticeScreen({ level, onBack, reviewExercises, startFromBeginn
     }
     const accepted = matchingAcceptedAnswer(result.values, acceptedAnswers);
     if (accepted) completeCorrectQuestion(accepted);
-    else if (justCorrect && at < updatedSlots.length - 1) {
+    else if (!result.moved && justCorrect && at < updatedSlots.length - 1) {
       // A word that just became right moves on by itself; no Space needed.
+      autoAdvanced.current = true;
       activeRef.current = at + 1;
       replaceSelectedSlotRef.current = true;
       setActiveIndex(at + 1);
@@ -391,6 +428,10 @@ export function PracticeScreen({ level, onBack, reviewExercises, startFromBeginn
   }
 
   function nextSlotOrCheck() {
+    if (autoAdvanced.current) {
+      autoAdvanced.current = false;
+      return;
+    }
     const count = liveSlots().length;
     if (count < 2) return;
     // Space only navigates. Alternative translations may contain more/fewer words.
@@ -429,6 +470,10 @@ export function PracticeScreen({ level, onBack, reviewExercises, startFromBeginn
 
   function handleChange(event: ChangeEvent<HTMLInputElement>) {
     if (phase === "passed" || composing.current) return;
+    if (autoAdvanced.current && event.target.value === " ") {
+      autoAdvanced.current = false;
+      return;
+    }
     if (!isEnglishCompositionResult(event.target.value)) {
       setFeedback("此处只接收英文字母。手机可使用下方网页英文键盘直接输入。");
       event.target.value = valuesRef.current[activeRef.current] ?? "";
@@ -538,19 +583,26 @@ export function PracticeScreen({ level, onBack, reviewExercises, startFromBeginn
     );
   }
 
+  const levelName = level === "CET4" ? "四级" : "六级";
+  const doneCount = phase === "passed" ? index + 1 : index;
+  const typingHint = slots.length === 1
+    ? "输入英文，拼对自动进入下一题"
+    : "拼对自动换词，整句正确后自动下一题";
   return (
     <section className="practice-area" aria-label={level === "CET4" ? "四级训练" : "六级训练"}>
       <div className="practice-topline">
-        <button className="text-button" type="button" onClick={onBack}>← 返回</button>
-        <span className="level-label">{level === "CET4" ? "四级" : "六级"} · {reviewMode ? "复习" : "练习"}</span>
+        <button className="text-button practice-brand" type="button" onClick={onBack} aria-label="返回首页">
+          <span aria-hidden="true">←</span> CET <em>Typing</em>
+        </button>
+        {reviewMode && <span className="level-label">{levelName}复习</span>}
         <div className="practice-top-actions">
           <motion.span className="question-counter" key={`${lesson.id}-${index}`}
             initial={reducedMotion ? false : { opacity: 0.25, y: 7 }}
             animate={{ opacity: 1, y: 0 }}
             transition={reducedMotion ? { duration: 0 } : { type: "spring", stiffness: 430, damping: 29, mass: 0.6 }}>
-            {String(index + 1).padStart(2, "0")} / {String(exercises.length).padStart(2, "0")}
+            第 {index + 1} / {exercises.length} 题
           </motion.span>
-          <details className="practice-settings">
+          <details className="practice-settings" ref={settingsRef}>
             <summary aria-label="打开输入与声音设置">设置 <span aria-hidden="true">⌄</span></summary>
             <div className="practice-settings-options">
               <button type="button" className="sound-toggle" aria-pressed={soundEnabled}
@@ -596,14 +648,14 @@ export function PracticeScreen({ level, onBack, reviewExercises, startFromBeginn
         </div>
       </div>
 
-      <div className="progress-track" role="progressbar" aria-label="练习进度"
-        aria-valuenow={index} aria-valuemin={0} aria-valuemax={exercises.length}>
+      <div className="progress-track" role="progressbar" aria-label={reviewMode ? "复习已完成" : "本单元已完成"}
+        aria-valuenow={doneCount} aria-valuemin={0} aria-valuemax={exercises.length}>
         <motion.div className="progress-fill" initial={false}
-          animate={{ width: `${(index / exercises.length) * 100}%` }}
+          animate={{ width: `${(doneCount / exercises.length) * 100}%` }}
           transition={reducedMotion ? { duration: 0 } : { type: "spring", stiffness: 210, damping: 34, mass: 0.7 }} />
       </div>
 
-      {!reviewMode && <div className="lesson-navigation">
+      {!reviewMode && <div className="lesson-navigation" ref={unitsRef}>
         <ClickSpark className="lesson-spark" style={{ width: "fit-content", height: "auto" }}
           sparkColor="#7fa58e" sparkCount={5} sparkRadius={21} sparkSize={7}
           sparkWidth={1.3} duration={300} easing="spring"
@@ -613,7 +665,7 @@ export function PracticeScreen({ level, onBack, reviewExercises, startFromBeginn
           whileHover={reducedMotion ? undefined : { y: -2, scale: 1.012 }}
           whileTap={reducedMotion ? undefined : { scale: 0.955 }}
           transition={{ type: "spring", stiffness: 460, damping: 27, mass: 0.6 }}>
-          <span className="lesson-toggle-index">{String(lessonIndex + 1).padStart(2, "0")} / {String(courseList.length).padStart(2, "0")}</span>
+          <span className="lesson-toggle-index">{levelName} · 第 {lessonIndex + 1} 单元</span>
           <span className="lesson-toggle-title">{lesson.title}</span>
           <motion.span aria-hidden="true" animate={{ rotate: showLessonPicker ? 180 : 0 }}
             transition={reducedMotion ? { duration: 0 } : { type: "spring", stiffness: 460, damping: 26 }}>
@@ -668,7 +720,7 @@ export function PracticeScreen({ level, onBack, reviewExercises, startFromBeginn
           <div ref={stageRef} className={`slot-stage ${focused ? "stage-focused" : ""}`} onClick={focusInput}
             aria-label="逐词下划线填空区域">
             <input ref={inputRef} id="english-answer" className="slot-capture" type="text"
-              aria-label="输入当前选中的英文词，左右方向键或空格切换词，Enter 检查或进入下一题"
+              aria-label="输入英文，拼对自动前进，方向键切换词，Enter 检查答案"
               aria-describedby="practice-feedback"
               autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
               lang="en" inputMode={routing.readOnly ? "none" : "text"} readOnly={routing.readOnly}
@@ -721,7 +773,7 @@ export function PracticeScreen({ level, onBack, reviewExercises, startFromBeginn
                       chooseSlot(at);
                     }}>
                     <motion.span key={`${exercise.id}-${at}-${phase === "review" && incorrect ? errorPulse : 0}`}
-                      className={`slot-word ${appearance}`}
+                      className={`slot-word ${appearance}${!visible ? " slot-empty" : ""}`}
                       style={{ minWidth: `${slot.widthCh}ch` }}
                       initial={false}
                       animate={reducedMotion ? { x: 0, y: 0, scale: 1 }
@@ -769,7 +821,7 @@ export function PracticeScreen({ level, onBack, reviewExercises, startFromBeginn
                 animate={{ opacity: 1, scale: 1, y: 0 }}
                 transition={reducedMotion ? { duration: 0 } : { type: "spring", stiffness: 490, damping: 21, mass: 0.42 }}>✓</motion.span>
             ) : <span aria-hidden="true">{phase === "review" ? (targetOnly ? "◇" : "●") : "⌨"}</span>}
-            {" "}{feedback}
+            {" "}{feedback || typingHint}
           </motion.p>
           {revealed && <div className="revealed-answer">
             <span>本题目标表达</span><strong>{exercise.english}</strong>
@@ -786,7 +838,7 @@ export function PracticeScreen({ level, onBack, reviewExercises, startFromBeginn
                 aria-label="重播当前选中单词">🔉 重播单词</button>
             )}
             <button className="submit-minimal" type="submit" disabled={phase === "passed"}>
-              {phase === "passed" ? "✓ 正确" : "检查答案 →"}
+              {phase === "passed" ? "✓ 正确" : <>检查答案{!isTouchDevice && <kbd>Enter</kbd>}</>}
             </button>
             {phase !== "passed" && <button className="text-button" type="button" onClick={() => {
               setRevealed((value) => !value);

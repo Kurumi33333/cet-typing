@@ -818,3 +818,108 @@ html.landing-mode #root { height: auto; min-height: 0; overflow: visible; }
   margin-left: 10px; padding: 2px 8px; border-radius: 6px; font: inherit; font-size: 12px;
   background: rgba(255, 255, 255, .18); letter-spacing: .04em;
 }
+
+/* Practice uses the same paper, ink and type as the course cover. */
+.practice-stage {
+  --ink: #26342f;
+  --muted: #55685f;
+  --leaf: #356b54;
+  --reading-face: "EB Garamond", "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", serif;
+  color: var(--ink);
+  padding-block: clamp(6px, 2svh, 24px);
+}
+.practice-stage .practice-area { max-width: 960px; }
+.practice-topline .practice-brand {
+  color: var(--ink);
+  font: 500 1.25rem/1 var(--reading-face);
+  letter-spacing: -.03em;
+  white-space: nowrap;
+}
+.practice-brand span { margin-right: 5px; font: 400 1rem/1 system-ui; color: var(--leaf); }
+.practice-stage .question-counter, .practice-stage .level-label,
+.practice-stage .practice-settings > summary, .practice-stage .lesson-toggle-index {
+  font-size: 13px;
+  color: var(--muted);
+  letter-spacing: 0;
+}
+.practice-stage .practice-settings > summary { min-height: 40px; }
+.practice-stage .practice-settings-options { z-index: 20; }
+.practice-stage .practice-settings-options .sound-toggle[aria-pressed="false"] { color: var(--muted); }
+.practice-stage .progress-fill { background: var(--leaf); transition: none; }
+.practice-stage .lesson-toggle-title { color: var(--ink); font-size: 14px; }
+.practice-stage .lesson-options { overflow: auto; }
+@media (min-width: 760px) {
+  .practice-stage .lesson-navigation {
+    position: absolute;
+    top: 0;
+    align-self: center;
+    width: 50%;
+    margin: 0;
+    pointer-events: none;
+  }
+  .practice-stage .lesson-spark, .practice-stage .lesson-options { pointer-events: auto; }
+  .practice-stage .lesson-options { width: min(74vw, 650px); }
+}
+.practice-stage .question-body {
+  justify-content: safe center;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding-bottom: 6svh;
+}
+.practice-stage .eyebrow { color: var(--leaf); font-size: 14px; letter-spacing: .09em; }
+.practice-stage .chinese-sentence {
+  font-family: var(--reading-face);
+  font-size: clamp(28px, 5.8svh, 56px);
+  font-weight: 500;
+  margin: 1.7svh auto 2.5svh;
+  letter-spacing: .02em;
+  text-wrap: balance;
+}
+.practice-stage .slot-list { gap: 12px 10px; }
+.practice-stage .slot-word {
+  position: relative;
+  padding: .2em .15em .27em;
+  font: 500 clamp(24px, 3.8svh, 36px)/1.1 "EB Garamond", serif;
+  border-radius: 7px 7px 0 0;
+  border-width: 2px;
+}
+.practice-stage .slot-unit:only-child .slot-word {
+  min-width: min(68vw, 9em) !important;
+  font-size: clamp(27px, 4.5svh, 42px);
+}
+.practice-stage .slot-active { background: #e6f1e9; border-color: transparent; color: var(--ink); }
+.practice-stage .slot-unit[aria-current] .slot-empty::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  height: .9em;
+  bottom: .32em;
+  width: 2px;
+  background: var(--leaf);
+}
+.practice-stage .slot-focus-marker { background: var(--leaf); height: 2px; bottom: 0; left: 0; right: 0; }
+.practice-stage .slot-unit[aria-current] .slot-incorrect { background: #faeeee; }
+.practice-stage .slot-incorrect, .practice-stage .feedback-error { color: #a4393e; }
+.practice-stage .slot-incorrect { border-color: #a4393e; }
+.practice-stage .slot-target-diff, .practice-stage .feedback-target { color: #4e6772; }
+.practice-stage .slot-needs-fix .slot-focus-marker { display: none; }
+.practice-stage .slot-feedback { font-size: 14px; margin-top: 1.7svh; }
+.practice-stage .slot-feedback:not(.feedback-error, .feedback-target) { color: var(--muted); }
+.practice-stage .slot-actions { margin-top: 2.3svh; gap: 8px 22px; }
+.practice-stage .slot-actions button { min-height: 42px; font-size: 14px; font-weight: 500; }
+.practice-stage .submit-minimal { color: #fff; background: var(--leaf); padding-inline: 20px; border: 0; }
+.practice-stage .submit-minimal:hover { background: #2b5541; }
+.submit-minimal kbd { font: 12px system-ui; margin-left: .6em; padding: 1px 5px; border: 1px solid #ffffff80; border-radius: 4px; }
+@media (pointer: coarse), (max-width: 759px), (max-height: 660px) {
+  .practice-stage { padding-block: 4px; }
+  .practice-stage .question-body { padding-bottom: 3px; }
+  .practice-stage .practice-brand { font-size: 1.05rem; }
+  .practice-stage .question-counter, .practice-stage .level-label, .practice-stage .practice-settings > summary { font-size: 12px; }
+  .practice-stage .chinese-sentence { font-size: clamp(22px, 4svh, 34px); margin: 1svh auto 1.5svh; }
+  .practice-stage .slot-list { gap: 7px 5px; }
+  .practice-stage .slot-word { font-size: clamp(17px, 2.7svh, 22px); }
+  .practice-stage .slot-unit:only-child .slot-word { font-size: clamp(23px, 3.8svh, 31px); }
+  .practice-stage .slot-feedback { font-size: 13px; margin-top: 1svh; }
+  .practice-stage .slot-actions { margin-top: .9svh; gap: 4px 12px; }
+  .practice-stage .slot-actions button { font-size: 13px; min-height: 38px; }
+}

@@ -12,6 +12,7 @@ export interface SlotInput {
   values: string[];
   active: number;
   caret: number;
+  autoAdvanced?: boolean;
 }
 
 export function emptySlotInput(slotCount: number): SlotInput {
@@ -50,7 +51,10 @@ export function deleteSlotCharacter(state: SlotInput): SlotInput {
 }
 
 /** Space is navigation, never a character in the answer. */
-export function nextSlot(state: SlotInput): SlotInput {
+export function nextSlot(state: SlotInput, fromSpace = false): SlotInput {
+  // "I like" and "Ilike" both work: the first separator after an automatic
+  // move belongs to the word just completed. Arrow keys always navigate.
+  if (fromSpace && state.autoAdvanced) return selectSlot(state, state.active);
   if (state.values.length < 2) return state;
   const active = (Math.min(state.active, state.values.length - 1) + 1) % state.values.length;
   return { values: state.values, active, caret: (state.values[active] ?? "").length };

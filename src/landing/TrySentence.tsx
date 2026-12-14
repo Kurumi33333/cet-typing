@@ -1,10 +1,10 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { gsap } from "gsap";
 import { motion, useReducedMotion } from "motion/react";
 import { landingSound } from "./landingSound";
 import { sentenceEnergyTiming } from "../features/practice/positiveFeedback";
 import { getLessons } from "../data/curriculum";
-import { playFeedback, readSoundPreference, writeSoundPreference } from "../features/practice/sounds";
+import { playFeedback } from "../features/practice/sounds";
 import {
   readPronunciationPreference, speakEnglish, stopPronunciation, writePronunciationPreference,
 } from "../features/practice/speech";
@@ -69,7 +69,7 @@ export function TrySentence({
   const [attempts, setAttempts] = useState(0);
   const [solved, setSolved] = useState(0);
   const [shift, setShift] = useState(false);
-  const [soundOn, setSoundOn] = useState(readSoundPreference);
+  const soundOn = useSyncExternalStore(landingSound.subscribe, landingSound.isOn, () => false);
   const [voiceOn, setVoiceOn] = useState(readPronunciationPreference);
   const touch = useTouchDevice();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -112,7 +112,7 @@ export function TrySentence({
       const at = Math.min(next.active, slots.length - 1);
       // Same as the practice screen: a word that just became right moves on.
       if (!matchesSlot(current.values[at] ?? "", slots[at]) && matchesSlot(next.values[at] ?? "", slots[at]) && at < slots.length - 1) {
-        return nextSlot(next);
+        return { ...nextSlot(next), autoAdvanced: true };
       }
       return next;
     });
@@ -128,9 +128,9 @@ export function TrySentence({
     ping("delete");
   };
 
-  const advanceSlot = () => {
+  const advanceSlot = (fromSpace = true) => {
     if (done) return;
-    setInput((current) => nextSlot(current));
+    setInput((current) => nextSlot(current, fromSpace));
     ping("navigate");
   };
 
@@ -168,7 +168,7 @@ export function TrySentence({
     onSpace: advanceSlot,
     onEnter: () => (phase === "passed" ? goNext() : check()),
     onBackspace: erase,
-    onArrow: (direction) => (direction > 0 ? advanceSlot() : retreatSlot()),
+    onArrow: (direction) => (direction > 0 ? advanceSlot(false) : retreatSlot()),
   }, true);
 
   // A word is pronounced once, the moment it becomes completely right.
@@ -237,10 +237,10 @@ export function TrySentence({
         <div className="try__intro">
         <h2 className="try__title" id="try-title" data-reveal>先打一句。</h2>
         <p className="try__note">
-          这一格是真的：按键、空格、回车与判错都和练习页同一套逻辑。中文在上，英文由你写出来。
+          看中文，直接打英文。拼对一个词就会跳到下一个，写完按回车检查。
         </p>
         <p className="try__note try__note--quiet">
-          输入框是只读的，中文输入法不会弹出候选框；字母取自物理键位，拼音开着也能直接打。
+          电脑上不用切换输入法，手机可以直接用页面里的键盘。
         </p>
 
         <dl className="try__due">
@@ -266,7 +266,7 @@ export function TrySentence({
             </div>
           ))}
           <p className="try__due-note">
-            {dueTotal > 0 ? "数字来自这台浏览器里的真实记录。" : "还没有本地记录，所以两项都是 0。"}
+            {dueTotal > 0 ? "数字来自这台浏览器里的真实记录。" : "目前没有到期的错题。"}
           </p>
         </dl>
       </div>
@@ -285,10 +285,7 @@ export function TrySentence({
             <button type="button" className="try__switch" aria-pressed={soundOn}
               onClick={(event) => {
                 event.stopPropagation();
-                const next = !soundOn;
-                setSoundOn(next);
-                writeSoundPreference(next);
-                if (next) playFeedback("select");
+                landingSound.setOn(!soundOn);
               }}>
               键音 {soundOn ? "开" : "关"}
             </button>
@@ -367,13 +364,13 @@ export function TrySentence({
                 initial={reducedMotion ? false : { opacity: 0.3, scale: 0.65, y: 4 }}
                 animate={{ opacity: 1, scale: 1, y: 0 }}
                 transition={reducedMotion ? { duration: 0 } : { type: "spring", stiffness: 490, damping: 21, mass: 0.42 }}>✓</motion.span>{" "}
-              对了。{voiceOn ? "正在读整句。" : "打开上方的发音，可以听整句。"}</span>
+              对了。点「听整句」可以听发音。</span>
           ) : phase === "checked" ? (
             <motion.span className="try__line is-bad" key={`bad-${errorPulse}`}
               initial={reducedMotion ? false : { opacity: 0, y: 7 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2 }}>还不是这句。点一下红色的词，改完再按回车。</motion.span>
           ) : (
             <span className="try__line">
-              按空格换词，回车检查{attempts > 1 ? `，这是第 ${attempts} 次尝试` : ""}。
+              拼对自动换词，回车检查{attempts > 1 ? `，这是第 ${attempts} 次尝试` : ""}。
             </span>
           )}
         </div>
@@ -405,8 +402,8 @@ export function TrySentence({
                 {round + 1 >= demos.length ? "看完成了什么" : "下一句"}
               </button>
               <button type="button" className="try__ghost"
-                onClick={() => { if (voiceOn) speakEnglish(demo.english, "sentence"); }}>
-                再听一遍
+                onClick={() => { speakEnglish(demo.english, "sentence"); }}>
+                听整句
               </button>
             </>
           ) : (

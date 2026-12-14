@@ -1,6 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate, useParams } from "react-router-dom";
-import Particles from "./components/reactbits/Particles";
 import type { CetLevel, Exercise } from "./features/course/types";
 import { getLessons } from "./data/curriculum";
 import { loadProgress, type StudyProgress } from "./lib/storage/db";
@@ -149,7 +148,7 @@ function LandingRoute() {
   return (
     <Fragment key={`landing-${visit.current}-${location.key}`}>
       <Landing
-        onStartLevel={(level) => navigate(ROUTES.course(level))}
+        onStartLevel={(level, lessonId) => navigate(ROUTES.course(level), { state: lessonId ? { lessonId } : null })}
         onOpenLexicon={(level) => navigate(ROUTES.lexicon(level))}
         onExport={() => void tools.exportRecords()}
         onImport={() => tools.fileInputRef.current?.click()}
@@ -182,6 +181,11 @@ function PracticeRoute({ review }: { review: boolean }) {
   const [reviewExercises, setReviewExercises] = useState<Exercise[] | null>(review ? null : []);
   const [error, setError] = useState("");
   const fresh = new URLSearchParams(location.search).get("fresh") === "1";
+  // A chosen unit is a one-time destination. Refresh should restore the latest exercise.
+  const [requestedLesson] = useState<string | undefined>(() => location.state?.lessonId);
+  useEffect(() => {
+    if (location.state?.lessonId) navigate(location.pathname + location.search, { replace: true, state: null });
+  }, [location, navigate]);
 
   useEffect(() => {
     if (!level || !review) return;
@@ -244,30 +248,13 @@ function PracticeRoute({ review }: { review: boolean }) {
 
   return (
     <div className="page-shell">
-      <div className="viewport-scene viewport-scene-practice" aria-hidden="true">
-        <Particles particleCount={220} particleSpread={12} speed={0.12}
-          particleColors={["#3b9b78", "#7caca4", "#829ed7", "#8ad1a9"]}
-          moveParticlesOnHover particleHoverFactor={0.8} alphaParticles
-          particleBaseSize={86} sizeRandomness={1.6} cameraDistance={20}
-          disableRotation={false} pixelRatio={1.15} shape="circle"
-          glow={0.7} twinkle={0.5} depthOfField={0.25}
-          connections connectionDistance={130} hoverEffect="parallax"
-          hoverRadius={210} clickBurst drift="up" driftSpeed={0.22}
-          opacity={0.56} lightMode />
-      </div>
-      <header className="site-header">
-        <button className="brand brand-button" type="button"
-          onClick={() => navigate(ROUTES.landing)} aria-label="返回介绍页">
-          CET Typing
-        </button>
-        <span className="header-note">{review ? "错题复习" : "中译英练习"}</span>
-      </header>
       <main className="practice-main practice-stage">
         <PracticeScreen
           key={`${level}-${review ? "review" : "course"}-${reviewExercises?.length ?? 0}`}
           level={level}
           reviewExercises={review ? reviewExercises ?? [] : undefined}
           startFromBeginning={fresh}
+          requestedLesson={requestedLesson}
           onBack={() => navigate(ROUTES.landing)}
         />
       </main>

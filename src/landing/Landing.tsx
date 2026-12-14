@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { useRef, useSyncExternalStore, type CSSProperties } from "react";
 import type { CetLevel } from "../features/course/types";
 import type { StudyProgress } from "../lib/storage/db";
 import type { ReviewOverview } from "../features/review/queue";
@@ -8,7 +8,8 @@ import {
 import Aurora from "../components/reactbits/Aurora";
 import { landingSound } from "./landingSound";
 import { useLandingSound } from "./useLandingSound";
-import { SoundGate, useGateOpen } from "./SoundGate";
+import { getLessons } from "../data/curriculum";
+import { recentProgress, resolveSavedPosition } from "../features/course/position";
 import { HeroTyper } from "./HeroTyper";
 import { TrySentence } from "./TrySentence";
 import { useLandingScroll } from "./useLandingScroll";
@@ -16,7 +17,7 @@ import { useLandingMotion } from "./useLandingMotion";
 import { useClipCalm } from "./useClipCalm";
 
 export interface LandingProps {
-  onStartLevel: (level: CetLevel) => void;
+  onStartLevel: (level: CetLevel, lessonId?: string) => void;
   onOpenLexicon: (level: CetLevel) => void;
   onExport: () => void;
   onImport: () => void;
@@ -138,24 +139,29 @@ export function Landing(props: LandingProps) {
   useLandingMotion(scopeRef);
   useClipCalm();
   useLandingSound(scopeRef);
-  const gateInitially = useGateOpen();
-  const [gated, setGated] = useState(gateInitially);
-  const soundOn = useSyncExternalStore(landingSound.subscribe, landingSound.isOn, () => true);
+  const soundOn = useSyncExternalStore(landingSound.subscribe, landingSound.isOn, () => false);
 
   const levelFacts = [LEVEL_FACTS.CET4, LEVEL_FACTS.CET6];
   const dueTotal = props.review.CET4.due + props.review.CET6.due;
   const nextDue = [props.review.CET4.nextDue, props.review.CET6.nextDue]
     .filter((value): value is number => value !== null)
     .sort((a, b) => a - b)[0];
-  const resume = props.positions.CET4 ?? props.positions.CET6;
+  const resume = recentProgress(props.positions);
+  const primary = resume?.level ?? "CET4";
+  const secondary = primary === "CET4" ? "CET6" : "CET4";
+  const primaryLessons = getLessons(primary);
+  const { lessonIndex, exerciseIndex } = resolveSavedPosition(primaryLessons, resume);
+  const currentLesson = primaryLessons[lessonIndex];
+  const positionLabel = `${LEVEL_FACTS[primary].label} · ${currentLesson.title} · 第 ${exerciseIndex + 1} 题`;
+  const startLabel = (level: CetLevel) =>
+    `${props.positions[level] ? "继续" : "开始"}${LEVEL_FACTS[level].label}`;
   const hasRecords = Boolean(props.positions.CET4 || props.positions.CET6) || dueTotal > 0;
   const nextDueLabel = nextDue
     ? new Intl.DateTimeFormat("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date(nextDue))
     : "还没有预约";
 
   return (
-    <main className="landing" id="top" ref={scopeRef} data-gated={gated ? "1" : undefined}>
-      {gated && <SoundGate onDone={() => setGated(false)} />}
+    <main className="landing" id="top" ref={scopeRef}>
       <header className="landing__nav">
         <div className="wrap landing__nav-inner">
           <a className="landing__brand" href="#top" aria-label="CET Typing 首页">
@@ -172,8 +178,8 @@ export function Landing(props: LandingProps) {
             <span className="landing__sound-bars" aria-hidden="true"><i /><i /><i /></span>
             音效 {soundOn ? "开" : "关"}
           </button>
-          <button type="button" className="landing__nav-action" onClick={() => onStartLevel(resume?.level ?? "CET4")}>
-            {resume ? "接着练" : "开始练习"}
+          <button type="button" className="landing__nav-action" onClick={() => onStartLevel(primary)}>
+            {startLabel(primary)}
           </button>
         </div>
       </header>
@@ -197,21 +203,48 @@ export function Landing(props: LandingProps) {
             <span className="hero__half" data-rise>写英文。</span>
           </h1>
           <div data-rise><HeroTyper /></div>
-          <p className="hero__support" data-rise>
-            四六级的中译英，卡住的常常不是不认识词，是写不出来。这一页只练这一件事：
-            看一句中文，把英文一个词一个词打出来，打完才算过。
+          <p className="hero__support">
+            {resume ? positionLabel : "从单词到整句，直接打出英文，拼对自动下一题。"}
           </p>
-          <div className="hero__actions" data-rise>
-            <button type="button" className="btn btn--solid btn--big"
-              onClick={() => onStartLevel("CET4")}>
-              开始四级
+          <div className="hero__actions">
+            <button type="button" className="btn btn--solid btn--big" onClick={() => onStartLevel(primary)}>
+              {startLabel(primary)}
             </button>
-            <button type="button" className="btn btn--ghost btn--big" onClick={() => onStartLevel("CET6")}>
-              从六级开始
+            <button type="button" className="btn btn--ghost btn--big" onClick={() => onStartLevel(secondary)}>
+              {startLabel(secondary)}
             </button>
-            <a className="landing-link" href="#try">先试一句 ↓</a>
           </div>
-          <p className="hero__meta" data-rise>不用注册，记录只留在这台设备，断网也能继续。</p>
+          <div className="hero__tools">
+            {dueTotal > 0 ? levelFacts.map(({ level, label }) => props.review[level].due > 0 && (
+              <button key={level} type="button" className="landing-link hero__review"
+                disabled={props.busy !== null} onClick={() => onStartReview(level)}>
+                {label}复习 {props.review[level].due} 题
+              </button>
+            )) : <a className="landing-link" href="#try">先试一句 ↓</a>}
+            <select aria-label="选择单元" value="" onChange={(event) => {
+              const id = event.target.value;
+              const entry = levelFacts.find(({ level }) => getLessons(level).some((lesson) => lesson.id === id));
+              if (entry) onStartLevel(entry.level, id);
+            }}>
+              <option value="" disabled>选单元</option>
+              {levelFacts.map(({ level, label }) => (
+                <optgroup key={level} label={label}>
+                  {getLessons(level).map((lesson, at) => (
+                    <option key={lesson.id} value={lesson.id}>{at + 1}. {lesson.title}</option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+            <select aria-label="选择查词词库" value="" onChange={(event) => {
+              const level = event.target.value;
+              if (level === "CET4" || level === "CET6") onOpenLexicon(level);
+            }}>
+              <option value="" disabled>查词</option>
+              <option value="CET4">四级词库</option>
+              <option value="CET6">六级词库</option>
+            </select>
+          </div>
+          <p className="hero__meta" data-rise>无需注册，进度保存在本机。</p>
         </div>
       </section>
 
@@ -314,15 +347,15 @@ export function Landing(props: LandingProps) {
           <aside className="how__aside" data-reveal aria-label="练习时的反馈">
             <h3 className="how__aside-title">打对的那一刻</h3>
             <p>
-              那个词会用系统自带的英语声音读一遍；整句答对后可以手动听全句。
-              键音有 {AUDIO_FEEDBACK_COUNT} 类，各不相同，都能单独关掉。
+              打开自动朗读，拼对的词就会读出来。答对后也能在设置里重听上一句。
+              键音和朗读可以分别开关。
             </p>
             <p className="how__aside-note">
-              打错的词原位标红，改成对的再按回车；点哪一个词槽都能改，没有必须从左到右填的门槛。
+              检查后会选中第一个需要修改的词，直接重输就行。也可以点选其他词。
             </p>
             {resume && (
               <button type="button" className="landing-link how__resume" onClick={() => onStartLevel(resume.level)}>
-                上次停在《{resume.lessonId}》，接着打
+                继续练习：{positionLabel}
               </button>
             )}
           </aside>

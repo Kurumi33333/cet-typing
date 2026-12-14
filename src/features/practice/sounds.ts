@@ -10,8 +10,8 @@ let context: AudioContext | null = null;
 let noiseBuffer: AudioBuffer | null = null;
 
 export function readSoundPreference(): boolean {
-  try { return typeof window === "undefined" || window.localStorage.getItem(KEY) !== "off"; }
-  catch { return true; }
+  try { return typeof window !== "undefined" && window.localStorage.getItem(KEY) === "on"; }
+  catch { return false; }
 }
 
 export function writeSoundPreference(enabled: boolean): void {

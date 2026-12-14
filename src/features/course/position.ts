@@ -1,5 +1,11 @@
-import type { Lesson } from "./types";
+import type { CetLevel, Lesson } from "./types";
 import type { StudyProgress } from "../../lib/storage/db";
+
+/** Continue the last course actually visited, not always the lower level. */
+export function recentProgress({ CET4, CET6 }: Partial<Record<CetLevel, StudyProgress>>) {
+  if (!CET4 || !CET6) return CET4 ?? CET6;
+  return CET6.updatedAt > CET4.updatedAt ? CET6 : CET4;
+}
 
 /** Ignore stale course IDs when the curated static content changes. */
 export function resolveSavedPosition(

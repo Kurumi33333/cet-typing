@@ -65,12 +65,16 @@ export async function loadDueReviewIds(level: CetLevel, now = Date.now()): Promi
  */
 export async function gradeReviewAttempt(
   id: string, level: CetLevel, correct: boolean, lastAttempt: string,
-  now: Date = new Date(),
+  now: Date = new Date(), eligibleAt = now.getTime(),
 ): Promise<number> {
   return db.transaction("rw", db.reviews, db.mistakes, async () => {
     const mistake = await db.mistakes.get(id);
     if (!mistake || mistake.level !== level) throw new Error("Review item is missing");
     const current = await db.reviews.get(id);
+    // A stale page or a resumed round cannot schedule the same appearance
+    // twice, even if a short "Again" interval has since become due.
+    if (current && (current.due > eligibleAt || current.updatedAt > eligibleAt)) return current.due;
+    if (!current && mistake.resolved) return Infinity;
     const card = current?.card ?? initialReviewCard(now);
     const next = scheduleNextReview(card, correct, now);
     const updatedAt = now.getTime();

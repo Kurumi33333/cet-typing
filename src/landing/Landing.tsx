@@ -1,4 +1,4 @@
-import { useRef, useSyncExternalStore, type CSSProperties } from "react";
+import { useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import type { CetLevel } from "../features/course/types";
 import type { StudyProgress } from "../lib/storage/db";
 import type { ReviewOverview } from "../features/review/queue";
@@ -10,6 +10,7 @@ import { landingSound } from "./landingSound";
 import { useLandingSound } from "./useLandingSound";
 import { getLessons } from "../data/curriculum";
 import { recentProgress, resolveSavedPosition } from "../features/course/position";
+import { localStudyDay, PRACTICE_LIMIT, REVIEW_LIMIT, type StudyRound } from "../features/study/round";
 import { HeroTyper } from "./HeroTyper";
 import { TrySentence } from "./TrySentence";
 import { useLandingScroll } from "./useLandingScroll";
@@ -17,6 +18,10 @@ import { useLandingMotion } from "./useLandingMotion";
 import { useClipCalm } from "./useClipCalm";
 
 export interface LandingProps {
+  round?: StudyRound;
+  deskBusy: boolean;
+  onOpenDesk: (level: CetLevel) => void;
+  onOpenReceipt: () => void;
   onStartLevel: (level: CetLevel, lessonId?: string) => void;
   onOpenLexicon: (level: CetLevel) => void;
   onExport: () => void;
@@ -146,15 +151,17 @@ export function Landing(props: LandingProps) {
   const nextDue = [props.review.CET4.nextDue, props.review.CET6.nextDue]
     .filter((value): value is number => value !== null)
     .sort((a, b) => a - b)[0];
+  const [chosenLevel, chooseLevel] = useState<CetLevel>();
+  const unfinished = props.round && props.round.cursor < props.round.entries.length ? props.round : undefined;
+  const doneToday = props.round && !unfinished && props.round.entries.length > 0 && props.round.day === localStudyDay();
   const resume = recentProgress(props.positions);
   const primary = resume?.level ?? "CET4";
-  const secondary = primary === "CET4" ? "CET6" : "CET4";
+  const deskLevel = unfinished?.level ?? chosenLevel ?? primary;
+  const deskAction = props.deskBusy ? "正在准备…" : unfinished ? "继续这一轮" : doneToday ? "再练一轮" : "开始今天这一轮";
   const primaryLessons = getLessons(primary);
   const { lessonIndex, exerciseIndex } = resolveSavedPosition(primaryLessons, resume);
   const currentLesson = primaryLessons[lessonIndex];
   const positionLabel = `${LEVEL_FACTS[primary].label} · ${currentLesson.title} · 第 ${exerciseIndex + 1} 题`;
-  const startLabel = (level: CetLevel) =>
-    `${props.positions[level] ? "继续" : "开始"}${LEVEL_FACTS[level].label}`;
   const hasRecords = Boolean(props.positions.CET4 || props.positions.CET6) || dueTotal > 0;
   const nextDueLabel = nextDue
     ? new Intl.DateTimeFormat("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date(nextDue))
@@ -178,8 +185,8 @@ export function Landing(props: LandingProps) {
             <span className="landing__sound-bars" aria-hidden="true"><i /><i /><i /></span>
             音效 {soundOn ? "开" : "关"}
           </button>
-          <button type="button" className="landing__nav-action" onClick={() => onStartLevel(primary)}>
-            {startLabel(primary)}
+          <button type="button" className="landing__nav-action" disabled={props.deskBusy} onClick={() => props.onOpenDesk(deskLevel)}>
+            {unfinished ? "继续学习" : "学习桌"}
           </button>
         </div>
       </header>
@@ -204,23 +211,23 @@ export function Landing(props: LandingProps) {
           </h1>
           <div data-rise><HeroTyper /></div>
           <p className="hero__support">
-            {resume ? positionLabel : "从单词到整句，直接打出英文，拼对自动下一题。"}
+            {unfinished
+              ? `${LEVEL_FACTS[deskLevel].label} · 本轮已完成 ${unfinished.cursor} / ${unfinished.entries.length} 题`
+              : `${LEVEL_FACTS[deskLevel].label} · 先复习最多 ${REVIEW_LIMIT} 道到期错题，再练最多 ${PRACTICE_LIMIT} 道课程题`}
           </p>
           <div className="hero__actions">
-            <button type="button" className="btn btn--solid btn--big" onClick={() => onStartLevel(primary)}>
-              {startLabel(primary)}
-            </button>
-            <button type="button" className="btn btn--ghost btn--big" onClick={() => onStartLevel(secondary)}>
-              {startLabel(secondary)}
-            </button>
+            <button type="button" className="btn btn--solid btn--big" disabled={props.deskBusy || props.maintenance}
+              onClick={() => props.onOpenDesk(deskLevel)}>{deskAction}</button>
+            {!unfinished && <select className="hero__level" aria-label="选择学习桌等级" value={deskLevel}
+              onChange={(event) => chooseLevel(event.target.value === "CET6" ? "CET6" : "CET4")}>
+              <option value="CET4">四级</option>
+              <option value="CET6">六级</option>
+            </select>}
           </div>
           <div className="hero__tools">
-            {dueTotal > 0 ? levelFacts.map(({ level, label }) => props.review[level].due > 0 && (
-              <button key={level} type="button" className="landing-link hero__review"
-                disabled={props.busy !== null} onClick={() => onStartReview(level)}>
-                {label}复习 {props.review[level].due} 题
-              </button>
-            )) : <a className="landing-link" href="#try">先试一句 ↓</a>}
+            {doneToday
+              ? <button type="button" className="landing-link" onClick={props.onOpenReceipt}>本轮小结</button>
+              : <a className="landing-link" href="#try">先试一句 ↓</a>}
             <select aria-label="选择单元" value="" onChange={(event) => {
               const id = event.target.value;
               const entry = levelFacts.find(({ level }) => getLessons(level).some((lesson) => lesson.id === id));

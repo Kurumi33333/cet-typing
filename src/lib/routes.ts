@@ -7,6 +7,7 @@ import type { CetLevel } from "../features/course/types";
  */
 export const ROUTES = {
   landing: "/",
+  study: "/study",
   course: (level: CetLevel) => `/app/${level === "CET4" ? "cet4" : "cet6"}`,
   review: (level: CetLevel) => `/app/${level === "CET4" ? "cet4" : "cet6"}/review`,
   lexicon: (level: CetLevel) => `/lexicon/${level === "CET4" ? "cet4" : "cet6"}`,
@@ -31,6 +32,7 @@ export function segmentFromLevel(level: CetLevel): "cet4" | "cet6" {
 
 /** The title each route sets on the document, so history entries are readable. */
 export function documentTitle(pathname: string, search = ""): string {
+  if (pathname === ROUTES.study) return "学习桌 · CET Typing";
   if (pathname.startsWith("/lexicon")) return "参考词库 · CET Typing";
   if (pathname.includes("/review")) return "错题复习 · CET Typing";
   if (pathname.startsWith("/app")) {

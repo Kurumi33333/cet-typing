@@ -19,6 +19,8 @@ import type { CetLevel, Exercise, Lesson } from "../course/types";
 import { incorrectSlots, matchesSlot, sentenceToSlots } from "./slots";
 import { sentenceEnergyTiming, SUCCESS_HOLD_MS } from "./positiveFeedback";
 import { SiteKeyboard } from "./useSlotKeys";
+import { courseSteps, localStudyDay, type Draft, type StudyRound } from "../study/round";
+import { DeskDictionary } from "../study/DeskDictionary";
 import { FinishCelebration } from "./FinishCelebration";
 
 type Phase = "typing" | "review" | "passed";
@@ -31,6 +33,13 @@ interface PracticeScreenProps {
   reviewExercises?: Exercise[];
   startFromBeginning?: boolean;
   requestedLesson?: string;
+  desk?: {
+    round: StudyRound;
+    onDraft: (index: number, draft: Draft) => void;
+    canRecord: (index: number) => boolean;
+    onSolved: (index: number) => void;
+    onAdvance: () => void;
+  };
 }
 
 /**
@@ -38,24 +47,31 @@ interface PracticeScreenProps {
  * This preserves the focused native element across questions (mobile IME).
  * Slots can always be selected, regardless of the correctness of other words.
  */
-export function PracticeScreen({ level, onBack, reviewExercises, requestedLesson, startFromBeginning = false }: PracticeScreenProps) {
-  const reviewMode = reviewExercises !== undefined;
+export function PracticeScreen({ level, onBack, reviewExercises, requestedLesson, desk, startFromBeginning = false }: PracticeScreenProps) {
+  const draft = desk?.round.draft;
+  const deskMode = Boolean(desk);
+  const deskEntry = desk?.round.entries[desk.round.cursor];
+  const reviewMode = deskEntry ? deskEntry.kind === "review" : reviewExercises !== undefined;
   const reviewLesson: Lesson = {
     id: `review-${level}`, level, title: "错题复习", description: "回顾容易拼错的单词与句子",
     exercises: reviewExercises ?? [],
   };
-  const courseList = reviewMode ? [reviewLesson] : getLessons(level);
+  const courseList = reviewExercises !== undefined ? [reviewLesson] : getLessons(level);
+  const deskSteps = desk ? courseSteps(level) : [];
+  const deskExercise = deskSteps.find(({ exercise }) => exercise.id === deskEntry?.id);
   const [lessonIndex, setLessonIndex] = useState(0);
-  const [ready, setReady] = useState(false);
+  const [ready, setReady] = useState(deskMode);
   const [storageNotice, setStorageNotice] = useState("");
   const [showLessonPicker, setShowLessonPicker] = useState(false);
   const lesson = courseList[lessonIndex];
-  const exercises = lesson.exercises;
-  const [index, setIndex] = useState(0);
-  const [values, setValues] = useState<string[]>([]);
-  const [activeIndex, setActiveIndex] = useState(0);
+  const exercises = desk ? desk.round.entries : lesson.exercises;
+  const [manualIndex, setIndex] = useState(0);
+  const index = desk?.round.cursor ?? manualIndex;
+  const [values, setValues] = useState<string[]>(() => draft?.values ?? []);
+  const [activeIndex, setActiveIndex] = useState(() => draft?.active ?? 0);
   const [phase, setPhase] = useState<Phase>("typing");
   const [revealed, setRevealed] = useState(false);
+  const [hintAt, setHintAt] = useState<number | null>(null);
   const [attempts, setAttempts] = useState(0);
   const [completed, setCompleted] = useState(0);
   const [finished, setFinished] = useState(false);
@@ -77,7 +93,11 @@ export function PracticeScreen({ level, onBack, reviewExercises, requestedLesson
   const [pronunciationEnabled, setPronunciationEnabled] = useState(readPronunciationPreference);
   const [lastCorrectEnglish, setLastCorrectEnglish] = useState("");
   const [errorPulse, setErrorPulse] = useState(0);
-  const [reviewGraded, setReviewGraded] = useState(false);
+  const reviewGraded = useRef(false);
+  const assisted = useRef(draft?.assisted ?? false);
+  const reviewEligibleAt = useRef(desk?.round.startedAt ?? Date.now());
+  const lookupRef = useRef<HTMLDialogElement>(null);
+  const selectionBeforeLookup = useRef<[number, number, "forward" | "backward" | "none"] | null>(null);
   const reducedMotion = useReducedMotion();
   const inputRef = useRef<HTMLInputElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -85,18 +105,18 @@ export function PracticeScreen({ level, onBack, reviewExercises, requestedLesson
   const compositionStart = useRef("");
   const physicalComposed = useRef(false);
   // Keep consecutive keydown events in sync even before React re-renders.
-  const valuesRef = useRef<string[]>([]);
-  const activeRef = useRef(0);
+  const valuesRef = useRef<string[]>(draft?.values ?? []);
+  const activeRef = useRef(draft?.active ?? 0);
   // Re-selecting a word in read-only mode should replace it on the next key.
-  const replaceSelectedSlotRef = useRef(false);
+  const replaceSelectedSlotRef = useRef(draft?.replaceNext ?? false);
   // One optional word separator may follow an automatic jump.
-  const autoAdvanced = useRef(false);
+  const autoAdvanced = useRef(draft?.autoAdvanced ?? false);
   const settingsRef = useRef<HTMLDetailsElement>(null);
   const unitsRef = useRef<HTMLDivElement>(null);
   const completedExerciseRef = useRef<string | null>(null);
   const successTimerRef = useRef<number | null>(null);
 
-  const exercise = exercises[index];
+  const exercise = deskExercise?.exercise ?? lesson.exercises[manualIndex];
   const targetOnly = !reviewMode && (
     isCET4PilotFreeTranslationRisk(level, exercise.id) ||
     (level === "CET6" && exercise.kind !== "word")
@@ -160,6 +180,7 @@ export function PracticeScreen({ level, onBack, reviewExercises, requestedLesson
   }, []);
 
   useEffect(() => {
+    if (deskMode) return;
     let alive = true;
     const chosen = requestedLesson ? getLessons(level).findIndex(({ id }) => id === requestedLesson) : -1;
     if (!reviewMode && chosen >= 0) {
@@ -183,14 +204,14 @@ export function PracticeScreen({ level, onBack, reviewExercises, requestedLesson
       setReady(true);
     });
     return () => { alive = false; };
-  }, [level, reviewMode, startFromBeginning, requestedLesson]);
+  }, [level, reviewMode, startFromBeginning, requestedLesson, deskMode]);
 
   useEffect(() => {
-    if (!ready || finished || reviewMode) return;
+    if (!ready || finished || reviewMode || deskMode) return;
     void saveProgress(level, lesson.id, exercise.id).catch(() => {
       setStorageNotice("当前浏览器无法保存进度，请检查无痕浏览/存储权限。");
     });
-  }, [ready, level, lesson.id, exercise.id, finished, reviewMode]);
+  }, [ready, level, lesson.id, exercise.id, finished, reviewMode, deskMode]);
 
   useEffect(() => {
     // The input is not mounted until async local progress restoration finishes.
@@ -208,7 +229,7 @@ export function PracticeScreen({ level, onBack, reviewExercises, requestedLesson
       if (!unitsRef.current?.contains(event.target as Node)) setShowLessonPicker(false);
     };
     const escape = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== "Escape" || event.isComposing) return;
+      if (event.key !== "Escape" || event.isComposing || lookupRef.current?.open) return;
       if (!showLessonPicker && !settingsRef.current?.open) return;
       setShowLessonPicker(false);
       if (settingsRef.current) settingsRef.current.open = false;
@@ -226,6 +247,47 @@ export function PracticeScreen({ level, onBack, reviewExercises, requestedLesson
     inputRef.current?.focus({ preventScroll: true });
   }
 
+  function rememberDraft() {
+    if (!desk) return;
+    const values = liveSlots().map((_, index) => (valuesRef.current[index] ?? "").slice(0, 3000));
+    const active = Math.min(activeRef.current, Math.max(0, values.length - 1));
+    desk.onDraft(index, {
+      values, active, assisted: assisted.current,
+      autoAdvanced: autoAdvanced.current, replaceNext: replaceSelectedSlotRef.current,
+    });
+  }
+
+  function markAssisted() {
+    assisted.current = true;
+    rememberDraft();
+  }
+
+  function showHint() {
+    if (phase === "passed") return;
+    markAssisted();
+    setHintAt(activeRef.current);
+    focusInput();
+  }
+
+  function openLookup() {
+    const input = inputRef.current;
+    selectionBeforeLookup.current = input?.selectionStart != null && input.selectionEnd != null
+      ? [input.selectionStart, input.selectionEnd, input.selectionDirection ?? "none"] : null;
+    const dialog = lookupRef.current;
+    if (dialog && !dialog.open) {
+      dialog.showModal();
+      dialog.querySelector<HTMLInputElement>('input[type="search"]')?.focus();
+    }
+  }
+
+  function closeLookup() {
+    if (!lookupRef.current?.open) return;
+    lookupRef.current.close();
+    focusInput();
+    const selection = selectionBeforeLookup.current;
+    if (selection && inputRef.current) inputRef.current.setSelectionRange(...selection);
+  }
+
   function chooseSlot(to: number, type: "navigate" | "select" = "select") {
     if (phase === "passed") return;
     const selected = Math.max(0, Math.min(liveSlots().length - 1, to));
@@ -233,6 +295,8 @@ export function PracticeScreen({ level, onBack, reviewExercises, requestedLesson
     activeRef.current = selected;
     replaceSelectedSlotRef.current = true;
     setActiveIndex(selected);
+    rememberDraft();
+    setHintAt(null);
     ping(type);
     // Selection makes it easy to overwrite a misspelling, not a requirement.
     focusInput();
@@ -251,13 +315,21 @@ export function PracticeScreen({ level, onBack, reviewExercises, requestedLesson
     replaceSelectedSlotRef.current = false;
     setValues([]);
     setActiveIndex(0);
-    setReviewGraded(false);
+    reviewGraded.current = false;
+    assisted.current = false;
+    setHintAt(null);
     setPhase("typing");
     setRevealed(false);
     setFeedback(DEFAULT_HINT);
+    completedExerciseRef.current = null;
   }
 
   function advanceQuestion(instant = false) {
+    if (desk) {
+      clearQuestion(instant);
+      desk.onAdvance();
+      return;
+    }
     if (index + 1 >= exercises.length) {
       if (!reviewMode && lessonIndex + 1 < courseList.length) {
         const following = courseList[lessonIndex + 1];
@@ -277,12 +349,8 @@ export function PracticeScreen({ level, onBack, reviewExercises, requestedLesson
     if (completedExerciseRef.current === exercise.id) return;
     completedExerciseRef.current = exercise.id;
     setAttempts((previous) => previous + 1);
-    if (reviewMode && !reviewGraded) {
-      setReviewGraded(true);
-      // An answer revealed before recall is not independent recall.
-      void gradeReviewAttempt(exercise.id, level, !revealed, valuesRef.current.join(" "))
-        .catch(() => setStorageNotice("复习日程保存失败，请检查本地存储权限。"));
-    }
+    gradeFirstAttempt(!assisted.current);
+    desk?.onSolved(index);
     ping("success");
     setLastCorrectEnglish(acceptedEnglish);
     setCompleted((previous) => previous + 1);
@@ -297,9 +365,20 @@ export function PracticeScreen({ level, onBack, reviewExercises, requestedLesson
     }, SUCCESS_CONFIRM_MS);
   }
 
+  function gradeFirstAttempt(correct: boolean) {
+    if (!reviewMode || reviewGraded.current || desk?.canRecord(index) === false) return;
+    reviewGraded.current = true;
+    void gradeReviewAttempt(exercise.id, level, correct, valuesRef.current.join(" "), new Date(), reviewEligibleAt.current)
+      .catch(() => setStorageNotice("复习日程保存失败，请检查本地存储权限。"));
+  }
+
   function checkAnswer() {
     if (phase === "passed" || completedExerciseRef.current === exercise.id) return;
     const currentValues = valuesRef.current;
+    if (!currentValues.some((value) => value.trim())) {
+      setFeedback("先输入英文，再检查答案。");
+      return;
+    }
     const accepted = matchingAcceptedAnswer(currentValues, acceptedAnswers);
     if (accepted) {
       completeCorrectQuestion(accepted);
@@ -307,15 +386,11 @@ export function PracticeScreen({ level, onBack, reviewExercises, requestedLesson
     }
     const errors = incorrectSlots(currentValues, liveSlots());
     setAttempts((previous) => previous + 1);
-    if (reviewMode && !reviewGraded) {
-      setReviewGraded(true);
-      void gradeReviewAttempt(exercise.id, level, false, currentValues.join(" "))
-        .catch(() => setStorageNotice("复习日程保存失败，请检查本地存储权限。"));
-    }
-    const sourceLessonId = reviewMode
+    gradeFirstAttempt(false);
+    const sourceLessonId = deskExercise?.lessonId ?? (reviewMode
       ? getLessons(level).find((entry) => entry.exercises.some((item) => item.id === exercise.id))?.id ?? lesson.id
-      : lesson.id;
-    if (!reviewMode && !targetOnly) {
+      : lesson.id);
+    if (!reviewMode && !targetOnly && desk?.canRecord(index) !== false) {
       void recordMistake(level, sourceLessonId, exercise.id, currentValues.join(" ")).catch(() => {
         setStorageNotice("错题记录失败，请检查本地存储权限。");
       });
@@ -326,6 +401,8 @@ export function PracticeScreen({ level, onBack, reviewExercises, requestedLesson
     replaceSelectedSlotRef.current = true;
     activeRef.current = errors[0];
     setActiveIndex(errors[0]);
+    rememberDraft();
+    setHintAt(null);
     setErrorPulse((n) => n + 1);
     setFeedback(reviewMode
       ? `已记录本次复习，直接重输第 ${errors[0] + 1} 个词。`
@@ -345,6 +422,7 @@ export function PracticeScreen({ level, onBack, reviewExercises, requestedLesson
     valuesRef.current = result.values;
     activeRef.current = result.active;
     setValues(result.values);
+    if (feedback === "先输入英文，再检查答案。") setFeedback(DEFAULT_HINT);
     setActiveIndex(result.active);
 
     const updatedSlots = sentenceToSlots(selectDisplayAnswer(result.values, acceptedAnswers));
@@ -371,6 +449,8 @@ export function PracticeScreen({ level, onBack, reviewExercises, requestedLesson
       setActiveIndex(at + 1);
       window.requestAnimationFrame(() => inputRef.current?.select());
     }
+    if (activeRef.current !== at) setHintAt(null);
+    rememberDraft();
   }
 
   function restoreCaret(position: number) {
@@ -430,6 +510,7 @@ export function PracticeScreen({ level, onBack, reviewExercises, requestedLesson
   function nextSlotOrCheck() {
     if (autoAdvanced.current) {
       autoAdvanced.current = false;
+      rememberDraft();
       return;
     }
     const count = liveSlots().length;
@@ -472,6 +553,7 @@ export function PracticeScreen({ level, onBack, reviewExercises, requestedLesson
     if (phase === "passed" || composing.current) return;
     if (autoAdvanced.current && event.target.value === " ") {
       autoAdvanced.current = false;
+      rememberDraft();
       return;
     }
     if (!isEnglishCompositionResult(event.target.value)) {
@@ -585,16 +667,19 @@ export function PracticeScreen({ level, onBack, reviewExercises, requestedLesson
 
   const levelName = level === "CET4" ? "四级" : "六级";
   const doneCount = phase === "passed" ? index + 1 : index;
+  const nextKind = desk?.round.entries[index + 1]?.kind;
+  const deskNext = nextKind === "review" ? "接下来 · 复习下一题"
+    : nextKind === "course" ? (reviewMode ? "接下来 · 课程练习" : "接下来 · 练下一题") : "接下来 · 本轮小结";
   const typingHint = slots.length === 1
     ? "输入英文，拼对自动进入下一题"
     : "拼对自动换词，整句正确后自动下一题";
   return (
-    <section className="practice-area" aria-label={level === "CET4" ? "四级训练" : "六级训练"}>
+    <section className={`practice-area${desk ? " desk-practice" : ""}`} aria-label={level === "CET4" ? "四级训练" : "六级训练"}>
       <div className="practice-topline">
         <button className="text-button practice-brand" type="button" onClick={onBack} aria-label="返回首页">
           <span aria-hidden="true">←</span> CET <em>Typing</em>
         </button>
-        {reviewMode && <span className="level-label">{levelName}复习</span>}
+        {reviewMode && !desk && <span className="level-label">{levelName}复习</span>}
         <div className="practice-top-actions">
           <motion.span className="question-counter" key={`${lesson.id}-${index}`}
             initial={reducedMotion ? false : { opacity: 0.25, y: 7 }}
@@ -655,7 +740,13 @@ export function PracticeScreen({ level, onBack, reviewExercises, requestedLesson
           transition={reducedMotion ? { duration: 0 } : { type: "spring", stiffness: 210, damping: 34, mass: 0.7 }} />
       </div>
 
-      {!reviewMode && <div className="lesson-navigation" ref={unitsRef}>
+      {desk && <div className="desk-context">
+        <div><span className="desk-label">{desk.round.day === localStudyDay() ? "今日学习桌" : "继续上轮"} · {levelName}</span>
+          <strong>{reviewMode ? "复习到期错题" : deskExercise?.lessonTitle}</strong>
+        </div>
+        <span className="desk-next">{deskNext}</span>
+      </div>}
+      {!desk && !reviewMode && <div className="lesson-navigation" ref={unitsRef}>
         <ClickSpark className="lesson-spark" style={{ width: "fit-content", height: "auto" }}
           sparkColor="#7fa58e" sparkCount={5} sparkRadius={21} sparkSize={7}
           sparkWidth={1.3} duration={300} easing="spring"
@@ -823,6 +914,9 @@ export function PracticeScreen({ level, onBack, reviewExercises, requestedLesson
             ) : <span aria-hidden="true">{phase === "review" ? (targetOnly ? "◇" : "●") : "⌨"}</span>}
             {" "}{feedback || typingHint}
           </motion.p>
+          {hintAt !== null && slots[hintAt] && !revealed && <p className="desk-hint" role="status">
+            第 {hintAt + 1} 个词以 <strong lang="en">{slots[hintAt].word.charAt(0)}</strong> 开头
+          </p>}
           {revealed && <div className="revealed-answer">
             <span>本题目标表达</span><strong>{exercise.english}</strong>
             {acceptedAnswers.length > 1 && <span>也接受：{acceptedAnswers.slice(1).join(" / ")}</span>}
@@ -840,10 +934,15 @@ export function PracticeScreen({ level, onBack, reviewExercises, requestedLesson
             <button className="submit-minimal" type="submit" disabled={phase === "passed"}>
               {phase === "passed" ? "✓ 正确" : <>检查答案{!isTouchDevice && <kbd>Enter</kbd>}</>}
             </button>
-            {phase !== "passed" && <button className="text-button" type="button" onClick={() => {
-              setRevealed((value) => !value);
-              focusInput();
-            }}>{revealed ? "隐藏答案" : "显示答案"}</button>}
+            {phase !== "passed" && <>
+              <button className="text-button desk-hint-action" type="button" onClick={showHint}>提示</button>
+              <button className="text-button desk-lookup-action" type="button" onClick={openLookup}>查词</button>
+              <button className="text-button desk-answer-action" type="button" aria-expanded={revealed} onClick={() => {
+                if (!revealed) markAssisted();
+                setRevealed((value) => !value);
+                focusInput();
+              }}>{revealed ? "隐藏完整答案" : "看完整答案"}</button>
+            </>}
           </div>
         </form>
         {isTouchDevice && (
@@ -869,6 +968,7 @@ export function PracticeScreen({ level, onBack, reviewExercises, requestedLesson
           </div>
         )}
       </div>
+      <DeskDictionary level={level} dialogRef={lookupRef} onLeave={closeLookup} />
     </section>
   );
 }

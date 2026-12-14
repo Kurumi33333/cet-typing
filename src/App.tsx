@@ -8,17 +8,18 @@ import { clearStudyRecords, createStudyBackup, importStudyBackup, parseStudyBack
 import { PracticeScreen } from "./features/practice/PracticeScreen";
 import { VocabularyScreen } from "./features/vocabulary/VocabularyScreen";
 import { Landing } from "./landing/Landing";
+import { StudyDesk } from "./features/study/StudyDesk";
+import { clearDesk, planRound, readDesk, writeRound, type StudyRound } from "./features/study/round";
 import { documentTitle, levelFromSegment, ROUTES } from "./lib/routes";
 
 /** Shared local-record state for the landing page and review. */
-function useStudyRecords() {
+function useStudyRecords(dataRevision: number) {
   const [positions, setPositions] = useState<Partial<Record<CetLevel, StudyProgress>>>({});
   const [reviewOverview, setReviewOverview] = useState<Record<CetLevel, ReviewOverview>>({
     CET4: { due: 0, later: 0, total: 0, nextDue: null },
     CET6: { due: 0, later: 0, total: 0, nextDue: null },
   });
   const [notice, setNotice] = useState("");
-  const [dataRevision, setDataRevision] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -35,7 +36,7 @@ function useStudyRecords() {
     return () => { active = false; };
   }, [dataRevision]);
 
-  return { positions, reviewOverview, notice, setNotice, dataRevision, setDataRevision };
+  return { positions, reviewOverview, notice, setNotice };
 }
 
 /** Backup import/export/reset, shared by every surface that shows the tools. */
@@ -86,12 +87,13 @@ function useRecordTools() {
   }
 
   async function resetRecords() {
-    if (!window.confirm("确定清空此浏览器的所有课程进度和错题记录吗？建议先导出备份。")) return;
+    if (!window.confirm("确定清空此浏览器的课程进度、错题和这轮学习吗？建议先导出备份。")) return;
     setMaintenance(true);
     try {
       await clearStudyRecords();
+      const deskCleared = clearDesk();
       setRevision((value) => value + 1);
-      setNotice("本机学习进度和错题记录已清空。");
+      setNotice(deskCleared ? "本机学习记录已清空。" : "课程和错题已清空，但浏览器未能删除学习桌记录。");
     } catch {
       setNotice("清空失败，可能是本地存储暂不可用。");
     } finally {
@@ -127,8 +129,34 @@ function useRouteChrome() {
 function LandingRoute() {
   const navigate = useNavigate();
   const location = useLocation();
-  const records = useStudyRecords();
   const tools = useRecordTools();
+  const records = useStudyRecords(tools.revision);
+  const activeRound = readDesk().round;
+  const [deskBusy, setDeskBusy] = useState(false);
+  const opening = useRef(false);
+
+  async function openDesk(level: CetLevel) {
+    if (opening.current) return;
+    opening.current = true;
+    setDeskBusy(true);
+    try {
+      const stored = readDesk();
+      if (stored.round && stored.round.cursor < stored.round.entries.length) {
+        navigate(ROUTES.study);
+        return;
+      }
+      const [due, position] = await Promise.all([
+        loadDueReviewIds(level).catch(() => [] as string[]),
+        loadProgress(level).catch(() => undefined),
+      ]);
+      const round = planRound(level, due, position, stored.finishedCourses[level]);
+      const persisted = writeRound(round, true);
+      navigate(ROUTES.study, persisted === "saved" ? undefined : { state: { round } });
+    } finally {
+      opening.current = false;
+      setDeskBusy(false);
+    }
+  }
   // A fresh visit id per entry: React rebuilds the deck instead of resuming a
   // tree that the app shell already touched.
   const visit = useRef(0);
@@ -148,6 +176,10 @@ function LandingRoute() {
   return (
     <Fragment key={`landing-${visit.current}-${location.key}`}>
       <Landing
+        round={activeRound}
+        deskBusy={deskBusy}
+        onOpenDesk={(level) => void openDesk(level)}
+        onOpenReceipt={() => navigate(ROUTES.study)}
         onStartLevel={(level, lessonId) => navigate(ROUTES.course(level), { state: lessonId ? { lessonId } : null })}
         onOpenLexicon={(level) => navigate(ROUTES.lexicon(level))}
         onExport={() => void tools.exportRecords()}
@@ -170,6 +202,21 @@ function LandingRoute() {
       />
     </Fragment>
   );
+}
+
+function DeskRoute() {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const ephemeral = useRef<StudyRound | undefined>((location.state as { round?: StudyRound } | null)?.round);
+  const saved = readDesk().round;
+  const round = saved ?? ephemeral.current;
+
+  if (!round) return <Navigate to={ROUTES.landing} replace />;
+  return <div className="page-shell">
+    <main className="practice-main practice-stage">
+      <StudyDesk initial={round} temporary={!saved} onBack={() => navigate(ROUTES.landing)} />
+    </main>
+  </div>;
 }
 
 /** `/app/:level` and `/app/:level/review`. */
@@ -321,6 +368,7 @@ export default function App() {
       {/* Keyed on the visit count: returning from practice rebuilds the deck
           from a clean DOM, so ScrollSmoother measures a fresh document instead
           of reusing a wrapper it sized while the practice shell was mounted. */}
+      <Route path={ROUTES.study} element={<DeskRoute />} />
       <Route path={ROUTES.landing} element={<LandingRoute />} />
       {/* Old link shapes kept alive: a shared /landing or /app URL still lands. */}
       <Route path="/landing" element={<Navigate to={ROUTES.landing} replace />} />

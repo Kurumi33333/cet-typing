@@ -73,7 +73,6 @@
   --tracking-soft: .02em;
   --tracking-label: .06em;
   --tracking-kicker: .18em;
-  --text-muted: #55685f;
 }
 
 @media (pointer: coarse), (max-width: 759px), (max-height: 660px) {
